@@ -206,6 +206,10 @@ export default {
       'cache-control':
         mime.startsWith('font/') || mime.startsWith('image/') ? 'private, max-age=3600' : 'no-cache',
     };
+    if (path === '/menu-reader.js') {
+      headers['content-security-policy'] =
+        "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; worker-src 'self'";
+    }
     if (mime.startsWith('text/html')) {
       headers['content-security-policy'] =
         "default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'";

@@ -71,6 +71,8 @@ export function productionServer(env, worker, getPage) {
     for (const name of ['origin', 'sec-fetch-site', 'content-type']) {
       if (req.headers[name] !== undefined) headers.set(name, req.headers[name]);
     }
+    if (url.pathname.startsWith('/ocr/') && req.headers['accept-encoding'])
+      headers.set('accept-encoding', req.headers['accept-encoding']);
     const response = await worker.fetch(webRequest(req, url, headers), {
       DB,
       getPage,

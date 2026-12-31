@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#fafaf7" />
+    <title>Privacy · ServeTime</title>
+    <link rel="icon" href="/assets/mark.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/privacy.css" />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to privacy information</a>
+    <header>
+      <div class="wrap privacy-bar">
+        <a class="brand" href="/"><img src="/assets/mark.svg" alt="" width="43" height="43" />ServeTime</a>
+        <a href="/">Back to planner</a>
+      </div>
+    </header>
+    <main id="main" tabindex="-1">
+      <h1>Privacy</h1>
+      <p class="lead">
+        You can cook without an account. Your recipes, saved meals, kitchen settings and timers stay in the
+        browser or installed app where you use ServeTime.
+      </p>
+      <section class="choice">
+        <h2>Turn off usage counts</h2>
+        <p>
+          Open <strong>Feedback → Usage &amp; privacy</strong> in the planner and uncheck
+          <strong>Share anonymous usage counts</strong>. The change is immediate. You can close the form
+          without sending feedback.
+        </p>
+        <p>
+          Counts are on by default for the hosted app. ServeTime also turns them off when your browser sends
+          Global Privacy Control or Do Not Track. Opting out clears pending counts in this browser. It doesn’t
+          erase counts already sent.
+        </p>
+      </section>
+      <section>
+        <h2>Photos, voice and recipe links</h2>
+        <p>
+          <strong>Menu photos.</strong> When you use the reader, your browser downloads the recognition
+          software and models from this site and may cache them for later. It reads the image on your device.
+          ServeTime never uploads or saves the photo. The desktop camera turns off when you capture a photo or
+          close the preview. Dish names you use in a meal can become part of your saved plan.
+        </p>
+        <p>
+          <strong>Voice.</strong> If you start listening, your browser may send audio to its speech service.
+          ServeTime doesn’t save audio. You can always type or use the timer buttons instead.
+        </p>
+        <p>
+          <strong>Recipe links.</strong> To import a recipe, ServeTime sends the link to its server, which
+          fetches the page from the recipe site. Use public links only. Avoid links containing private
+          information or access codes.
+        </p>
+      </section>
+      <section>
+        <h2>What the owner can count</h2>
+        <p>
+          With counts enabled, ServeTime records visits, meal plans, cooking starts and finishes. Opening a
+          link tagged <code>?src=qr</code> counts as a QR link open. Repeat opens count. Scanning a code
+          without opening the link, refreshing the page or using browser history doesn’t count.
+        </p>
+        <p>
+          ServeTime estimates visitors from one visit per browser per UTC day. Your browser keeps the last
+          visit date and temporarily keeps the first date to check whether a new browser returns exactly seven
+          UTC calendar days later. Using two browsers can count you twice.
+        </p>
+        <p>
+          Each event includes its type, UTC day and a random receipt to prevent duplicate submissions. Repeat
+          visits also include the previous visit day, limited to a 31-day lookback. Counts contain no
+          persistent visitor ID, dish names or recipe links.
+        </p>
+        <p>
+          If delivery fails, your browser keeps up to 100 events and retries those up to seven days old. When
+          new visits arrive, the server removes activity outside the latest 90 UTC days.
+        </p>
+      </section>
+      <section>
+        <h2>Feedback and questions</h2>
+        <p>
+          Use <strong>Feedback</strong> to send the owner a private question or comment, even with counts off.
+          The server stores your category, any rating or message, the time received and a random receipt.
+          Feedback has no automatic deletion date.
+        </p>
+        <p>Please leave out personal or sensitive information. GitHub issues are public.</p>
+      </section>
+      <section>
+        <h2>Where your data lives</h2>
+        <p>
+          Clearing this site’s data in your browser removes your local meals, timers, offline files and
+          privacy choice. Other browsers and devices have their own settings.
+        </p>
+        <p>
+          The hosted app uses HTTPS and runs on one Railway server. It stores counts and feedback in a SQLite
+          database with password-protected owner reports. Railway may log technical details of web requests
+          even when counts are off.
+        </p>
+        <p>
+          If you use a self-hosted copy, its operator controls hosting and storage. Personal mode disables
+          usage counts, feedback and reports.
+        </p>
+      </section>
+      <a class="back" href="/">Back to planner</a>
+    </main>
+  </body>
+</html>

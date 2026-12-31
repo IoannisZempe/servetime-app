@@ -1,5 +1,7 @@
 (function () {
   const paths = {
+    camera:'<path d="M3 7h3l2-3h8l2 3h3a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13" r="4"/>',
+    image:'<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8" cy="8" r="1.5"/><path d="m3 17 5-5 4 4 4-5 5 5"/>',
     feedback:
       '<path d="M6 4h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-7l-6 4v-4a3 3 0 0 1-2-3V7a3 3 0 0 1 3-3Z"/><path d="M8 9h8M8 13h5"/>',
     star: '<path d="m12 2.8 2.82 5.85 6.43.81-4.7 4.5 1.18 6.38L12 17.22l-5.73 3.12 1.18-6.38-4.7-4.5 6.43-.81Z"/>',
