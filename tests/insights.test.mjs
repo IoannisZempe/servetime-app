@@ -113,7 +113,14 @@ test('counts distinct active browsers across dates and excludes repeat deliverie
   ];
   for (let i = 0; i < 2; i++) assert.equal((await post('/api/activity', events)).status, 200);
   const data = await report();
-  assert.deepEqual(data.totals, { visitors: 2, newVisitors: 1, plans: 1, starts: 1, finishes: 1 });
+  assert.deepEqual(data.totals, {
+    visitors: 2,
+    newVisitors: 1,
+    qrOpens: 0,
+    plans: 1,
+    starts: 1,
+    finishes: 1,
+  });
   assert.deepEqual(
     data.series.map((d) => d.active),
     [0, 0, 0, 0, 1, 0, 2],
@@ -122,6 +129,55 @@ test('counts distinct active browsers across dates and excludes repeat deliverie
   assert.equal((await report(1)).totals.newVisitors, 0);
   assert.equal((await report(30)).series.length, 30);
 });
+test('QR opens count repeat navigations but neither duplicate receipts nor extra visitors', async (t) => {
+  const { post, report } = fixture(t);
+  const events = [event('first_visit'), event('qr_open'), event('qr_open'), event('qr_open', today - 1)];
+  for (let i = 0; i < 2; i++) assert.equal((await post('/api/activity', events)).status, 200);
+  const data = await report();
+  assert.equal(data.totals.qrOpens, 3);
+  assert.equal(data.totals.visitors, 1);
+  assert.equal(data.totals.newVisitors, 1);
+  assert.deepEqual(
+    data.series.map((d) => d.qrOpens),
+    [0, 0, 0, 0, 0, 1, 2],
+  );
+  assert.equal((await report(1)).totals.qrOpens, 2);
+  assert.deepEqual(data.retention, { from: today - 14, to: today - 8, eligible: 0, returned: 0 });
+});
+test('retention pairs matching completed UTC days and excludes legacy and immature cohorts', async (t) => {
+  const { env, post, report } = fixture(t);
+  // Seed historical arrivals outside the seven-day upload window.
+  const seed = (kind, ago, prior = 0) =>
+    env.DB.prepare('INSERT INTO activity(receipt, day, event, prior_day) VALUES(?,?,?,?)')
+      .bind(uuid(), today - ago, kind, prior)
+      .run();
+  for (const ago of [15, 14, 13, 8, 8]) seed('first_visit', ago);
+  seed('day7_visit', 8, today - 15);
+  seed('visit', 8); // Prior release never measured day 7.
+  const events = [
+    event('day7_visit', today - 7, today - 14),
+    event('first_visit', today - 7),
+    event('visit', today - 2, today - 8),
+    event('day7_visit', today - 1, today - 2),
+    event('day7_visit', today, today - 7),
+  ];
+  for (let i = 0; i < 2; i++) assert.equal((await post('/api/activity', events)).status, 200);
+  const data = await report();
+  assert.deepEqual(data.retention, { from: today - 14, to: today - 8, eligible: 4, returned: 2 });
+  assert.deepEqual((await report(1)).retention, { from: today - 8, to: today - 8, eligible: 2, returned: 1 });
+  assert.deepEqual((await report(30)).retention, {
+    from: today - 37,
+    to: today - 8,
+    eligible: 5,
+    returned: 3,
+  });
+  assert.equal(data.totals.visitors, 2);
+  assert.equal(data.totals.newVisitors, 0);
+  assert.deepEqual(
+    data.series.map((d) => d.active),
+    [0, 0, 0, 0, 1, 1, 1],
+  );
+});
 test('only numeric dates, fresh receipts and known actions are accepted, with no free text', async (t) => {
   const { post, report } = fixture(t);
   for (const bad of [
@@ -129,6 +185,11 @@ test('only numeric dates, fresh receipts and known actions are accepted, with no
     event('visit', today - 8),
     event('visit', today, today),
     event('start', today, 1),
+    event('qr_open', today, today - 1),
+    event('first_visit', today, today - 1),
+    event('day7_visit'),
+    event('day7_visit', today, today - 8),
+    { ...event('qr_open'), referrer: 'https://example.test/secret' },
     event('invalid'),
     { ...event(), recipe: 'secret recipe' },
   ]) {

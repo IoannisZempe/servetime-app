@@ -2,7 +2,10 @@
 // report access or feedback API, even when running behind a local proxy.
 import { createServer } from 'node:http';
 import { mkdir } from 'node:fs/promises';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { localDatabase } from './local-db.mjs';
+import { withOcrAssets } from './ocr-assets.mjs';
 import { recipeFetcher } from './recipe-fetch.mjs';
 import { productionServer, webRequest } from './production.mjs';
 
@@ -10,7 +13,8 @@ const personal = process.argv.includes('--personal');
 const production = process.argv.includes('--production');
 if (personal && production) throw Error('Choose either --personal or --production.');
 await import('./build.mjs');
-const { default: worker } = await import(new URL('../dist/server/index.js', import.meta.url));
+const { default: app } = await import(new URL('../dist/server/index.js', import.meta.url));
+const worker = withOcrAssets(app);
 const getPage = recipeFetcher();
 const deployment = production ? productionServer(process.env, worker, getPage) : null;
 const port = deployment?.port ?? Number(process.env.PORT || 43127);
@@ -54,13 +58,14 @@ const handle = deployment?.handle ?? preview;
 const server = createServer(async (req, res) => {
   try {
     const response = await handle(req);
-    const body = Buffer.from(await response.arrayBuffer());
     res.writeHead(response.status, Object.fromEntries(response.headers));
-    res.end(body);
+    if (response.body) await pipeline(Readable.fromWeb(response.body), res);
+    else res.end();
   } catch (error) {
     // Keep diagnostics useful without logging request content or private URLs.
     if (!production) console.error('ServeTime request failed', error.name, error.code || '');
-    if (!res.headersSent) res.writeHead(500);
+    if (res.headersSent || res.destroyed) return res.destroy();
+    res.writeHead(500);
     res.end('Server error');
   }
 });

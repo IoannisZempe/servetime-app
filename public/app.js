@@ -82,6 +82,7 @@
     edit = null,
     draft = null,
     importTask = null,
+    closePhoto = null,
     focusSearch = '',
     undo = null;
   let timerMsg,
@@ -117,6 +118,8 @@
     timerMsg = setTimeout(() => el.classList.remove('visible'), ms);
   }
   function cancelImport() {
+    closePhoto?.();
+    closePhoto = null;
     importTask?.abort();
     importTask = null;
   }
@@ -527,7 +530,8 @@
       <h1>What’s for dinner?</h1>
       <p>Set a serving time. We’ll tell you when to start each dish so they’re ready together.</p>
       <form data-form="describe" id="compose">
-        <div class="input-head"><label for="prompt">Your dishes</label>${button('import-url', 'Import recipe', 'link', 'textbtn', 'both')}</div>
+        <div class="input-head"><label for="prompt">Your dishes</label><div class="menu-tools">${button('scan-menu', 'Scan menu', 'camera', 'textbtn')}
+${button('import-url', 'Recipe URL', 'link', 'textbtn', 'both', 'aria-label="Import recipe URL"')}</div></div>
         <div class="dish-entry"><textarea id="prompt" name="dishes" rows="2" maxlength="650" placeholder="e.g. ${example}" required>${esc(entry.text)}</textarea>
         ${Voice.available ? tool('voice', 'mic', 'Describe your meal by voice', '', 'iconbtn dictate') : ''}</div>
         <div class="field-pair">
@@ -555,7 +559,30 @@
         .join('')}</div>
     </section>`;
   }
+  function scanMenu() {
+    if (m.live || !composing) return;
+    rememberInput();
+    closePhoto = window.MenuPhoto.show({
+      dialog: dlg,
+      modal,
+      icon: I,
+      clock: P,
+      recipes: recipes(),
+      entry,
+      confirm: guard((labels, date, time) => {
+        uiClose();
+        $('#prompt').value = labels.join(', ');
+        $('#serve-date').value = date;
+        $('#serve-time').value = time;
+        rememberInput();
+        entry.photoLines = labels;
+        entry.dateTouched = true;
+        $('#compose').requestSubmit();
+      }),
+    });
+  }
   function newInput() {
+    delete entry.photoLines;
     const result = P.interpret($('#prompt').value, recipes());
     if (result.time) $('#serve-time').value = result.time;
     if (result.tomorrow) $('#serve-date').value = P.dateVal(P.nextDay(P.now()));
@@ -1356,6 +1383,9 @@
         case 'recipe':
           details(recipe);
           break;
+        case 'scan-menu':
+          scanMenu();
+          break;
         case 'import-url':
           importForm(id);
           break;
@@ -1522,7 +1552,17 @@
         if (kind === 'describe') {
           stopListening?.();
           hideToast();
-          const parsed = P.interpret($('#prompt').value, recipes());
+          // A reviewed menu has explicit line breaks. Preserve an unfamiliar
+          // dish like “Lamb with fennel” as a single request for its timings.
+          const library = recipes();
+          const parsed = entry.photoLines
+            ? {
+                entries: entry.photoLines.map((label) => {
+                  const { entries } = P.interpret(label, library);
+                  return { label, recipe: entries?.length === 1 ? entries[0].recipe : null };
+                }),
+              }
+            : P.interpret($('#prompt').value, library);
           if (parsed.error) return error(parsed.error);
           draft = { ...parsed, target };
           if (draft.entries.some((x) => !x.recipe && x.label.length > 64))

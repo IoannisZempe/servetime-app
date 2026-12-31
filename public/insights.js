@@ -9,6 +9,7 @@
   const n = (x) => x.toLocaleString();
   const day = (i, fmt = { month: 'short', day: 'numeric' }) =>
     new Date(i * 86400000).toLocaleDateString(undefined, { ...fmt, timeZone: 'UTC' });
+  const range = (from, to) => (from === to ? day(from) : day(from) + ' – ' + day(to));
   const categories = { idea: 'Idea', issue: 'Problem', general: 'General' };
   const state = $('#state'),
     admin = $('#admin'),
@@ -52,16 +53,23 @@
       label = $('#point');
     chart.replaceChildren();
     const max = Math.max(1, ...series.map((row) => row.active));
-    const visitors = (count) => n(count) + (count === 1 ? ' visitor' : ' visitors');
+    const detail = (row) =>
+      day(row.day) +
+      ' · ' +
+      n(row.active) +
+      (row.active === 1 ? ' visitor' : ' visitors') +
+      ' · ' +
+      n(row.qrOpens) +
+      (row.qrOpens === 1 ? ' QR open' : ' QR opens');
     const show = (b, row) => {
       chart.querySelector('.selected')?.classList.remove('selected');
       b.classList.add('selected');
-      label.textContent = day(row.day) + ' · ' + visitors(row.active);
+      label.textContent = detail(row);
     };
     for (const [i, row] of series.entries()) {
       const b = el('button');
       const height = row.active / max;
-      b.setAttribute('aria-label', day(row.day) + ', ' + visitors(row.active));
+      b.setAttribute('aria-label', detail(row));
       b.title = b.getAttribute('aria-label');
       const bar = el('i');
       bar.style.height = Math.max(2, height * 100) + '%';
@@ -77,18 +85,37 @@
       if (i === series.length - 1) show(b, row);
     }
   }
-  function display({ totals, series, feedback, items, nextCursor }, append) {
+  function showRetention({ from, to, eligible, returned }) {
+    const complete = eligible > 0 && returned <= eligible;
+    $('#retention').textContent = complete
+      ? (returned / eligible).toLocaleString(undefined, { style: 'percent', maximumFractionDigits: 1 })
+      : '—';
+    $('#returns').textContent = complete
+      ? n(returned) +
+        ' of ' +
+        n(eligible) +
+        ' new ' +
+        (eligible === 1 ? 'browser' : 'browsers') +
+        ' returned exactly seven days later.'
+      : returned > eligible
+        ? 'Incomplete visit data for this period.'
+        : 'No new browsers with a completed seventh day in this period.';
+    $('#cohort').textContent =
+      'First visits ' + range(from, to) + ' · Returns ' + range(from + 7, to + 7) + ' (UTC)';
+  }
+  function display({ totals, series, retention, feedback, items, nextCursor }, append) {
     state.hidden = true;
     admin.hidden = false;
     $('#asof').textContent =
-      day(series[0].day) +
-      (period === 1 ? '' : ' – ' + day(series.at(-1).day)) +
+      range(series[0].day, series.at(-1).day) +
       ' · Updated ' +
       new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' }) +
       ' UTC';
-    for (const key of ['visitors', 'plans', 'starts', 'finishes']) $('#' + key).textContent = n(totals[key]);
+    for (const key of ['visitors', 'plans', 'starts', 'finishes', 'qrOpens'])
+      $('#' + key).textContent = n(totals[key]);
     $('#mix').textContent =
       n(totals.newVisitors) + ' new · ' + n(totals.visitors - totals.newVisitors) + ' returning';
+    showRetention(retention);
     draw(series);
     $('#total').textContent = n(feedback.total);
     $('#stars').textContent = feedback.rated

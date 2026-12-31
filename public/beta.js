@@ -22,8 +22,15 @@
   function write(row) {
     localStorage.setItem(store, JSON.stringify(row));
   }
+  // If a first visit expires offline or is rejected, a queued return still
+  // counts as a visit, but no longer has a matching retention denominator.
+  function discardCohort(state, first) {
+    if (state.first === first.day) delete state.first;
+    for (const item of state.queue)
+      if (item.event === 'day7_visit' && item.day === first.day + 7) item.event = 'visit';
+  }
   let pending = Promise.resolve();
-  function track(event) {
+  function record(event) {
     if (!enabled()) return;
     const queue = async () => {
       if (!enabled()) return;
@@ -31,20 +38,32 @@
       const state = load();
       const push = (kind, prior = 0) =>
         state.queue.push({ id: crypto.randomUUID(), day: today, event: kind, prior });
-      if (state.last !== today) {
-        push('visit', state.last > 0 && state.last < today ? Math.max(today - 31, state.last) : 0);
+      if (state.last < today) {
+        // A daily visit has exactly one type. Older installations know only their
+        // last visit, so never infer their first day from a gap in activity.
+        if (!state.last) {
+          state.first = today;
+          push('first_visit');
+        } else {
+          const daySeven = state.first === today - 7 && state.last >= state.first;
+          push(daySeven ? 'day7_visit' : 'visit', Math.max(today - 31, state.last));
+          if (state.first <= today - 7) delete state.first;
+        }
         state.last = today;
       }
       if (event) push(event);
+      const first = state.queue.find((q) => q?.event === 'first_visit');
       state.queue = state.queue
         .filter((q) => Number.isInteger(q?.day) && q.day >= today - 7 && q.day <= today)
         .slice(-100);
+      if (first && !state.queue.includes(first)) discardCohort(state, first);
       write(state);
       let size = 20;
       while (navigator.onLine && state.queue.length && enabled()) {
         const batch = state.queue.slice(0, size);
         const response = await fetch('/api/activity', {
           method: 'POST',
+          referrerPolicy: 'no-referrer',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(batch),
           keepalive: true,
@@ -58,6 +77,7 @@
             size = Math.ceil(batch.length / 2);
             continue;
           }
+          if (first && batch.includes(first)) discardCohort(state, first);
         } else if (!(await response.json()).ok || !enabled()) break;
         state.queue.splice(0, batch.length);
         write(state);
@@ -73,14 +93,25 @@
     try {
       localStorage.setItem(preference, on ? 'on' : 'off');
       if (!on) localStorage.removeItem(store);
-      else track();
+      else record();
     } catch {}
   }
-  function visit() {
-    if (document.visibilityState === 'visible') track();
+  // Only an explicit navigation with this exact tag counts. Wait for a
+  // background tab to become visible and consume the opening just once.
+  let qrPending =
+    window.location?.search === '?src=qr' &&
+    window.performance?.getEntriesByType?.('navigation')?.[0]?.type === 'navigate';
+  function visit(e) {
+    if (e?.persisted) qrPending = false;
+    if (document.visibilityState !== 'visible') return;
+    record(qrPending ? 'qr_open' : undefined);
+    qrPending = false;
   }
   document.addEventListener('visibilitychange', visit);
   window.addEventListener('online', visit);
+  window.addEventListener('pagehide', () => {
+    qrPending = false;
+  });
   window.addEventListener('pageshow', visit);
   visit();
 
@@ -110,7 +141,7 @@
        <textarea id="comment" name="message" rows="4" maxlength="1500" placeholder="What worked well? What could we improve?"></textarea></label>
        <p class="helper">This goes privately to the ServeTime owner. Please leave out personal details.</p>
        <details class="privacy"><summary>Usage &amp; privacy</summary>
-       <p>We count visits, meals planned, and cooking starts and finishes. We keep the last visit date on this browser to estimate repeat visits. These counts don't include your dishes or recipe links.</p>
+       <p>We count visits, QR link opens, meals planned, and cooking starts and finishes. We save the first and latest visit dates on this browser to estimate repeat visits, including returns on day 7. These counts don’t include your dishes or recipe links. <a href="/privacy.html" target="_blank" rel="noopener noreferrer">Read the privacy policy</a>.</p>
        <label><input type="checkbox" id="share-counts" ${enabled() ? 'checked' : ''} ${blocked ? 'disabled' : ''}>${blocked ? 'Your browser has turned off usage counts.' : 'Share anonymous usage counts'}</label></details>
        <p class="error" id="feedback-error" role="alert" hidden></p>
        <div class="form-actions"><button type="button" class="btn" data-action="close">Cancel</button><button type="submit" class="btn mainbtn">Send feedback</button></div>
@@ -151,6 +182,7 @@
     try {
       const response = await fetch('/api/feedback', {
         method: 'POST',
+        referrerPolicy: 'no-referrer',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: retry.id, rating, category, message }),
         signal: AbortSignal.timeout(12000),
@@ -174,6 +206,9 @@
       button.disabled = false;
       button.textContent = 'Send feedback';
     }
+  }
+  function track(event) {
+    if (['plan', 'start', 'finish'].includes(event)) record(event);
   }
   window.Beta = { track, show, send };
 })();

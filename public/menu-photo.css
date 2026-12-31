@@ -1,0 +1,231 @@
+.menu-tools,
+#photo-choices,
+.photo-tools,
+.scan-progress {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.menu-tools .textbtn {
+  white-space: nowrap;
+}
+.menu-tools [data-action='scan-menu'] .icon {
+  width: 19px;
+}
+.privacy-link {
+  font-size: 0.87rem;
+  text-align: center;
+  padding: 0 12px 30px;
+  color: var(--muted);
+}
+.privacy-link a,
+.photo-privacy a {
+  color: var(--green);
+  text-underline-offset: 3px;
+}
+#menu-scan [hidden] {
+  display: none !important;
+}
+#menu-scan p {
+  font-size: 0.97rem;
+  color: #49584d;
+  line-height: 1.45;
+}
+.paper-example {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 172px;
+  overflow: hidden;
+  border-radius: 16px;
+  background: #e9eee5;
+  margin-bottom: 19px;
+}
+.paper-lines {
+  width: 170px;
+  height: 133px;
+  display: grid;
+  gap: 0;
+  align-content: center;
+  transform: rotate(-6deg);
+  box-shadow: 0 5px 16px #223a2621;
+  background: repeating-linear-gradient(#fffdf7 0 27px, #dde4db 27px 28px);
+  border-radius: 3px;
+  color: #23483f;
+  font:
+    italic 18px/28px Georgia,
+    serif;
+  padding-left: 22px;
+}
+.paper-lines span {
+  transform: translateY(-8px);
+}
+.viewfinder {
+  position: absolute;
+  width: 203px;
+  height: 144px;
+}
+.viewfinder i {
+  width: 21px;
+  height: 21px;
+  border: 3px solid var(--orange);
+  border-right: 0;
+  border-bottom: 0;
+  border-radius: 7px 0 0;
+  position: absolute;
+}
+.viewfinder i:nth-child(2) {
+  right: 0;
+  transform: rotate(90deg);
+}
+.viewfinder i:nth-child(3) {
+  bottom: 0;
+  right: 0;
+  transform: rotate(180deg);
+}
+.viewfinder i:nth-child(4) {
+  bottom: 0;
+  left: 0;
+  transform: rotate(-90deg);
+}
+#camera-view video {
+  display: block;
+  width: 100%;
+  max-height: 43dvh;
+  object-fit: contain;
+  background: #14291f;
+  border-radius: 14px;
+  margin-bottom: 12px;
+}
+#photo-choices {
+  gap: 9px;
+}
+#photo-choices .btn {
+  flex: 1;
+  min-height: 50px;
+  justify-content: center;
+  padding-inline: 8px;
+  white-space: nowrap;
+}
+#menu-scan .photo-privacy {
+  margin: 15px 0 0;
+  font-size: 0.84rem;
+}
+.photo-zoom {
+  background: #f1f2eb;
+  border-radius: 13px;
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  cursor: zoom-in;
+  overflow: hidden;
+}
+#photo-canvas {
+  display: block;
+  max-height: clamp(115px, 23dvh, 230px);
+  max-width: 100%;
+  object-fit: contain;
+}
+.photo-zoom[aria-expanded='true'] {
+  cursor: zoom-out;
+}
+.photo-zoom[aria-expanded='true'] #photo-canvas {
+  max-height: none;
+  width: 100%;
+}
+.photo-tools {
+  justify-content: space-between;
+  font-size: 0.9rem;
+}
+.photo-tools .textbtn,
+#type-menu {
+  min-height: 44px;
+}
+.scan-progress {
+  justify-content: space-between;
+}
+.scan-progress progress {
+  width: 45%;
+  height: 8px;
+  accent-color: var(--green);
+}
+#menu-scan #photo-status {
+  margin: 8px 0 14px;
+  background: #eef3ec;
+  border-radius: 10px;
+  padding: 10px 13px;
+  color: #2c4836;
+  font-size: 0.9rem;
+}
+#photo-review .field {
+  margin-bottom: 13px;
+  gap: 6px;
+  min-width: 0;
+}
+#photo-review .field > span {
+  font-size: 0.85rem;
+  font-weight: 450;
+  color: var(--muted);
+  margin-top: -4px;
+}
+#photo-review textarea {
+  line-height: 1.45;
+  resize: vertical;
+  min-height: 95px;
+  font-size: 1rem;
+  padding: 10px 13px;
+}
+#photo-review .field-pair {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+#photo-review input {
+  font-size: 1rem;
+  min-width: 0;
+  padding: 8px;
+  max-width: 100%;
+}
+#photo-review button[type='submit'] {
+  width: 100%;
+  min-height: 50px;
+}
+#menu-scan #photo-error {
+  color: #8e391b;
+}
+@media (max-width: 760px) {
+  .privacy-link {
+    padding-bottom: calc(90px + env(safe-area-inset-bottom));
+  }
+  #compose .input-head {
+    gap: 6px;
+  }
+  #compose .menu-tools {
+    gap: 12px;
+  }
+  #compose .menu-tools .textbtn {
+    font-size: 0.84rem;
+    gap: 5px;
+  }
+  #photo-choices .btn {
+    font-size: 0.92rem;
+    gap: 6px;
+  }
+}
+@media (max-width: 365px) {
+  #compose .menu-tools {
+    gap: 9px;
+  }
+  #compose .menu-tools .textbtn {
+    font-size: 0.8rem;
+    gap: 3px;
+  }
+  #compose .input-head label {
+    font-size: 0.84rem;
+  }
+  #photo-choices {
+    flex-direction: column;
+  }
+  #photo-choices .btn {
+    width: 100%;
+  }
+}

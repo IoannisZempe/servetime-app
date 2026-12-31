@@ -2,7 +2,8 @@
 export const insights = (() => {
   const msDay = 86400000;
   const receipt = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-  const events = ['visit', 'plan', 'start', 'finish'];
+  const visits = ['visit', 'first_visit', 'day7_visit'];
+  const events = [...visits, 'qr_open', 'plan', 'start', 'finish'];
   const windows = [1, 7, 30];
   const categories = ['general', 'idea', 'issue'];
 
@@ -42,7 +43,7 @@ export const insights = (() => {
         !Number.isInteger(prior) ||
         prior < 0 ||
         prior >= day ||
-        (event !== 'visit' && prior !== 0)
+        (event === 'day7_visit' ? prior < day - 7 : event !== 'visit' && prior !== 0)
       )
         return problem(400, 'Invalid activity.');
       statements.push(
@@ -53,7 +54,7 @@ export const insights = (() => {
           .bind(id, day, event, prior ? Math.max(day - 31, prior) : 0),
       );
     }
-    if (body.some((e) => e.event === 'visit')) {
+    if (body.some((e) => visits.includes(e.event))) {
       statements.push(db.prepare('DELETE FROM activity WHERE day < ?').bind(today - 89));
     }
     await db.batch(statements);
@@ -95,21 +96,37 @@ export const insights = (() => {
       tieBreaker = marker[2];
       if (before < start || before >= end) return problem(400, 'Refresh the report to continue.');
     }
+    // Keep the same number of days as the report, ending with the cohort
+    // whose seventh day was yesterday. Today's returns are still incomplete.
+    const cohortFrom = from - 8;
+    const cohortTo = today - 8;
     // Count each browser only on its first active day in this range. Later visits
     // have a previous day within the range, so no visitor ID is needed.
-    const [activity, summary, inbox] = await db.batch([
+    const [activity, cohorts, summary, inbox] = await db.batch([
       db
         .prepare(
-          `SELECT day,
-        SUM(CASE WHEN event='visit' THEN 1 ELSE 0 END) AS active,
-        SUM(CASE WHEN event='visit' AND prior_day < ? THEN 1 ELSE 0 END) AS visitors,
-        SUM(CASE WHEN event='visit' AND prior_day=0 THEN 1 ELSE 0 END) AS newVisitors,
+          `WITH daily AS (
+          SELECT day, event, prior_day, event IN ('visit','first_visit','day7_visit') AS is_visit
+          FROM activity WHERE day BETWEEN ? AND ?
+        )
+        SELECT day,
+        SUM(is_visit) AS active,
+        SUM(CASE WHEN is_visit AND prior_day < ? THEN 1 ELSE 0 END) AS visitors,
+        SUM(CASE WHEN is_visit AND prior_day=0 THEN 1 ELSE 0 END) AS newVisitors,
+        SUM(CASE WHEN event='qr_open' THEN 1 ELSE 0 END) AS qrOpens,
         SUM(CASE WHEN event='plan' THEN 1 ELSE 0 END) AS plans,
         SUM(CASE WHEN event='start' THEN 1 ELSE 0 END) AS starts,
         SUM(CASE WHEN event='finish' THEN 1 ELSE 0 END) AS finishes
-        FROM activity WHERE day BETWEEN ? AND ? GROUP BY day ORDER BY day`,
+        FROM daily GROUP BY day ORDER BY day`,
         )
-        .bind(from, from, today),
+        .bind(from, today, from),
+      db
+        .prepare(
+          `SELECT
+          (SELECT COUNT(*) FROM activity WHERE event='first_visit' AND day BETWEEN ? AND ?) AS eligible,
+          (SELECT COUNT(*) FROM activity WHERE event='day7_visit' AND day BETWEEN ? AND ?) AS returned`,
+        )
+        .bind(cohortFrom, cohortTo, cohortFrom + 7, cohortTo + 7),
       db
         .prepare(
           'SELECT COUNT(*) AS total, ROUND(AVG(rating),1) AS average, COUNT(rating) AS rated FROM feedback WHERE received>=? AND received<?',
@@ -130,14 +147,16 @@ export const insights = (() => {
           active: 0,
           visitors: 0,
           newVisitors: 0,
+          qrOpens: 0,
           plans: 0,
           starts: 0,
           finishes: 0,
         },
     );
     const totals = {};
-    for (const key of ['visitors', 'newVisitors', 'plans', 'starts', 'finishes'])
+    for (const key of ['visitors', 'newVisitors', 'qrOpens', 'plans', 'starts', 'finishes'])
       totals[key] = series.reduce((sum, row) => sum + row[key], 0);
+    const retention = { from: cohortFrom, to: cohortTo, ...cohorts.results[0] };
     // Keep paging below the last displayed row even if newer feedback arrives.
     const last = inbox.results[19];
     const nextCursor = inbox.results.length > 20 ? last.received + '.' + last.receipt : null;
@@ -147,7 +166,7 @@ export const insights = (() => {
       rating,
       message,
     }));
-    return respond({ series, totals, feedback: summary.results[0], items, nextCursor });
+    return respond({ series, totals, retention, feedback: summary.results[0], items, nextCursor });
   }
   return async function insights(request, env, readLimited) {
     const url = new URL(request.url);
