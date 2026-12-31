@@ -522,7 +522,13 @@
     rect(100, 47, 360, 164, 22, '#1f3934');
     rect(100, 42, 360, 161, 22, gradient(0, 42, 0, 194, ['#547469', '#345449']), '#294d42', 2);
     rect(124, 67, 153, 95, 12, '#1e322e', '#7c958b', 2);
-    label(Math.round(20 + 180 * phase) + '°C', 200, 113, 36, '#ffcb86');
+    label(
+      useF ? Math.round(68 + 332 * phase) + '°F' : Math.round(20 + 180 * phase) + '°C',
+      200,
+      113,
+      36,
+      '#ffcb86',
+    );
     for (let i = 0; i < 10; i++) {
       let a = 2.2 + i * 0.55;
       line(
@@ -668,7 +674,12 @@
     oval(tipX, tipY, 5, 4, '#532c1f');
     rect(x - 49, y - 19, 119, 51, 14, '#214a3b', '#f4f4e9', 2);
     rect(x - 40, y - 10, 74, 32, 5, '#e9f2d5');
-    label(a > 0.94 ? (poultry ? '74°C' : '63°C') : '— °C', x - 3, y + 7, 20);
+    label(
+      a > 0.94 ? (useF ? (poultry ? '165°F' : '145°F') : poultry ? '74°C' : '63°C') : useF ? '— °F' : '— °C',
+      x - 3,
+      y + 7,
+      20,
+    );
     oval(x + 50, y + 6, 7, 7, a > 0.94 ? '#b9e791' : '#f0aa71');
     steam(t, 173, 81, 0.8);
   }
@@ -950,10 +961,15 @@
     stop = null;
     cancelAnimationFrame(frame);
   }
+  let useF = false;
+  function setTemperature(unit) {
+    useF = unit === 'F';
+  }
   function show(container, key) {
     reset();
     if (!guides[key]) return;
-    const [name, alt] = guides[key];
+    const [name, description] = guides[key];
+    const alt = window.Session.temperature(description, useF ? 'F' : 'C');
     container.innerHTML = `<div class="guide"><canvas width="840" height="381" role="img" aria-label="${alt}"></canvas><div class="guide-controls">
  <button type="button" class="guide-play">Play</button>
  <button type="button" class="guide-replay">Replay</button>
@@ -1020,6 +1036,7 @@
     refresh();
   }
   async function encode(key) {
+    if (!window.GifEncoderLib) await import('./assets/gifenc.js');
     const { GIFEncoder, quantize, applyPalette } = window.GifEncoderLib;
     const canvas = document.createElement('canvas');
     canvas.width = W;
@@ -1042,5 +1059,5 @@
     gif.finish();
     return new Blob([gif.bytes()], { type: 'image/gif' });
   }
-  window.Guides = { applyDemos, nameOf, show, reset, guides, draw, encode };
+  window.Guides = { setTemperature, applyDemos, nameOf, show, reset, guides, draw, encode };
 })();

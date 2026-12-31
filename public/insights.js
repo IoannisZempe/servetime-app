@@ -8,37 +8,35 @@
   };
   const n = (x) => x.toLocaleString();
   const day = (i, fmt = { month: 'short', day: 'numeric' }) =>
-    new Date(i * 86400000).toLocaleDateString('en-GB', { ...fmt, timeZone: 'UTC' });
+    new Date(i * 86400000).toLocaleDateString(undefined, { ...fmt, timeZone: 'UTC' });
   const categories = { idea: 'Idea', issue: 'Problem', general: 'General' };
   const state = $('#state'),
     admin = $('#admin'),
     more = $('#more'),
     refresh = $('#refresh');
   let period = 7,
-    offset = 0,
+    cursor = null,
     seq = 0;
   refresh.innerHTML = window.icon('refresh', 20);
-  function message(code) {
+  function message(code, authPath) {
     admin.hidden = true;
     state.hidden = false;
     $('#replies').replaceChildren();
     if (code === 401 || code === 403) {
-      const action = el('a', code === 401 ? 'Sign in with ChatGPT' : 'Switch account', 'btn mainbtn');
-      action.target = '_top';
-      action.href =
-        code === 401
-          ? '/signin-with-chatgpt?return_to=%2Finsights'
-          : '/signout-with-chatgpt?return_to=%2Finsights';
       state.replaceChildren(
         el('h2', 'Owner access'),
-        el(
-          'p',
-          code === 401
-            ? 'Sign in with the account that owns ServeTime to see usage and feedback.'
-            : 'This account doesn’t have access to ServeTime insights.',
-        ),
-        action,
+        el('p', 'Only the owner can view ServeTime usage and feedback.'),
       );
+      if (
+        typeof authPath === 'string' &&
+        authPath.startsWith('/') &&
+        new URL(authPath, location.origin).origin === location.origin
+      ) {
+        const action = el('a', code === 401 ? 'Sign in' : 'Switch account', 'btn mainbtn');
+        action.target = '_top';
+        action.href = authPath;
+        state.append(action);
+      }
     } else {
       const retry = el('button', 'Try again', 'btn mainbtn');
       retry.onclick = () => load();
@@ -54,16 +52,16 @@
       label = $('#point');
     chart.replaceChildren();
     const max = Math.max(1, ...series.map((row) => row.active));
+    const visitors = (count) => n(count) + (count === 1 ? ' visitor' : ' visitors');
     const show = (b, row) => {
       chart.querySelector('.selected')?.classList.remove('selected');
       b.classList.add('selected');
-      label.textContent =
-        day(row.day) + ' · ' + n(row.active) + (row.active === 1 ? ' visitor' : ' visitors');
+      label.textContent = day(row.day) + ' · ' + visitors(row.active);
     };
     for (const [i, row] of series.entries()) {
       const b = el('button');
       const height = row.active / max;
-      b.setAttribute('aria-label', day(row.day) + ', ' + n(row.active) + ' visitors');
+      b.setAttribute('aria-label', day(row.day) + ', ' + visitors(row.active));
       b.title = b.getAttribute('aria-label');
       const bar = el('i');
       bar.style.height = Math.max(2, height * 100) + '%';
@@ -79,14 +77,14 @@
       if (i === series.length - 1) show(b, row);
     }
   }
-  function display({ totals, series, feedback, items }, append) {
+  function display({ totals, series, feedback, items, nextCursor }, append) {
     state.hidden = true;
     admin.hidden = false;
     $('#asof').textContent =
       day(series[0].day) +
       (period === 1 ? '' : ' – ' + day(series.at(-1).day)) +
       ' · Updated ' +
-      new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' }) +
+      new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' }) +
       ' UTC';
     for (const key of ['visitors', 'plans', 'starts', 'finishes']) $('#' + key).textContent = n(totals[key]);
     $('#mix').textContent =
@@ -103,7 +101,6 @@
     const replies = $('#replies');
     if (!append) {
       replies.replaceChildren();
-      offset = 0;
     }
     if (!feedback.total)
       replies.append(
@@ -114,7 +111,7 @@
       const detail = el('div', null, 'reply-head');
       detail.append(el('b', categories[item.category]));
       if (item.rating) detail.append(el('span', '★ ' + item.rating + ' / 5'));
-      const stamp = new Date(item.received).toLocaleString('en-GB', {
+      const stamp = new Date(item.received).toLocaleString(undefined, {
         day: 'numeric',
         month: 'short',
         hour: '2-digit',
@@ -126,20 +123,23 @@
       if (item.message) row.append(el('p', item.message));
       replies.append(row);
     }
-    offset += items.length;
-    more.hidden = offset >= feedback.total;
+    cursor = nextCursor || null;
+    more.hidden = !cursor;
   }
   async function load(append = false) {
     const id = ++seq;
     refresh.disabled = more.disabled = true;
     admin.setAttribute('aria-busy', 'true');
     try {
-      const r = await fetch('/api/insights?days=' + period + '&offset=' + (append ? offset : 0), {
+      const params = new URLSearchParams({ days: String(period) });
+      if (append && cursor) params.set('cursor', cursor);
+      const r = await fetch('/api/insights?' + params, {
         cache: 'no-store',
         signal: AbortSignal.timeout(12000),
       });
       if (!r.ok) {
-        if (seq === id) message(r.status);
+        const data = await r.json().catch(() => ({}));
+        if (seq === id) message(r.status, data.authPath);
         return;
       }
       const data = await r.json();

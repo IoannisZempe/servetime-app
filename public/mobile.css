@@ -307,7 +307,19 @@ main:has(.composer) {
     padding: 12px 14px;
   }
 }
+.custom-tag {
+  color: #295e43;
+  font-weight: 700;
+}
 @media (max-width: 760px) {
+  .title-line .iconbtn,
+  .seg {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .panel-top h2 {
+    font-size: clamp(1.05rem, 5.5vw, 1.38rem);
+  }
   main:has(.composer) {
     padding-top: 16px;
   }

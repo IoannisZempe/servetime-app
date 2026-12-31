@@ -36,10 +36,13 @@
         state.last = today;
       }
       if (event) push(event);
-      state.queue = state.queue.filter((q) => q.day >= today - 7 && q.day <= today).slice(-100);
+      state.queue = state.queue
+        .filter((q) => Number.isInteger(q?.day) && q.day >= today - 7 && q.day <= today)
+        .slice(-100);
       write(state);
+      let size = 20;
       while (navigator.onLine && state.queue.length && enabled()) {
-        const batch = state.queue.slice(0, 20);
+        const batch = state.queue.slice(0, size);
         const response = await fetch('/api/activity', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -47,9 +50,18 @@
           keepalive: true,
           signal: AbortSignal.timeout(6000),
         });
-        if (!response.ok || !(await response.json()).ok || !enabled()) break;
+        if (!enabled()) break;
+        if (!response.ok) {
+          if (response.status === 408 || response.status === 429 || response.status >= 500) break;
+          // Split invalid batches before discarding anything, so valid siblings still count.
+          if ([400, 413, 422].includes(response.status) && batch.length > 1) {
+            size = Math.ceil(batch.length / 2);
+            continue;
+          }
+        } else if (!(await response.json()).ok || !enabled()) break;
         state.queue.splice(0, batch.length);
         write(state);
+        size = 20;
       }
     };
     // Serialize writes across tabs. Failed deliveries remain queued for the next visit.

@@ -4,78 +4,110 @@
     'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(
       ' ',
     );
-  const tens = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty'];
+  const tens = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety'];
   const numbers = new Map([
     ['a', 1],
     ['an', 1],
   ]);
-  for (let i = 1; i <= 60; i++) {
-    const word = i < 20 ? ones[i] : tens[Math.floor(i / 10)] + (i % 10 ? ' ' + ones[i % 10] : '');
-    numbers.set(word, i);
-    numbers.set(String(i), i);
+  function under100(i) {
+    return i < 20 ? ones[i] : tens[Math.floor(i / 10)] + (i % 10 ? ' ' + ones[i % 10] : '');
   }
-  function parseDelay(speech, running) {
+  for (let i = 1; i <= 180; i++) {
+    numbers.set(String(i), i);
+    if (i < 100) numbers.set(under100(i), i);
+    else {
+      const ending = i === 100 ? '' : ' ' + under100(i - 100);
+      for (const prefix of ['one hundred', 'a hundred']) {
+        numbers.set(prefix + ending, i);
+        if (ending) numbers.set(prefix + ' and' + ending, i);
+      }
+    }
+  }
+  const builtins = typeof module === 'object' ? require('./dishes.js') : null;
+  const normal = (text) =>
+    text
+      .toLowerCase()
+      .replace(/[^\p{L}\d]+/gu, ' ')
+      .trim();
+  function parseDelay(speech, running, recipes = builtins || scope.Recipes || []) {
     // Limit actions to explicit extensions. Never start, finish or shorten steps by voice.
     const text = speech
       .toLowerCase()
       .trim()
-      .replace(/[-](?=[a-z])/g, ' ')
+      .replace(/([a-z])-(?=[a-z])/g, '$1 ')
       .replace(/[.,!?]+$/, '')
       .replace(/\s+/g, ' ')
       .replace(/^please /, '')
       .replace(/ please$/, '');
-    const before = text.match(
-      /^(?:give|extend) (?:the )?(.+?) (?:by |another |an extra )?([a-z0-9]+(?: [a-z]+)?) (?:more )?(?:minutes?|mins?)$/,
+    const amountFirst = text.match(
+      /^(?:add|give)(?: another| an extra)? (.+?) (?:more )?(?:minutes?|mins?)(?: (?:to|for|on) (?:the )?(.+))?$/,
     );
-    const after = text.match(
-      /^(?:add|give)(?: another| an extra)? ([a-z0-9]+(?: [a-z]+)?) (?:more )?(?:minutes?|mins?)(?: (?:to|for|on) (?:the )?(.+))?$/,
-    );
-    const amount = before?.[2] ?? after?.[1];
-    let minutes = numbers.get(amount);
-    let name = before?.[1] ?? after?.[2] ?? '';
-    // A name can end in a word that the time expression captured, e.g. "herb chicken five".
-    if (!minutes && before && amount.includes(' ')) {
-      const [word, n] = amount.split(' ');
-      name += ' ' + word;
-      minutes = numbers.get(n);
+    let minutes = numbers.get(amountFirst?.[1]);
+    let name = amountFirst?.[2] || '';
+    if (!minutes) {
+      const dishFirst = text.match(/^(?:give|extend) (?:the )?(.+?) (?:more )?(?:minutes?|mins?)$/);
+      if (!dishFirst) return null;
+      const parts = dishFirst[1].split(' ');
+      // Try the longest valid number phrase first ("one hundred and twenty five").
+      for (let i = Math.max(1, parts.length - 5); i < parts.length; i++) {
+        minutes = numbers.get(parts.slice(i).join(' '));
+        if (minutes) {
+          name = parts
+            .slice(0, i)
+            .join(' ')
+            .replace(/ (?:by|another|an extra)$/, '');
+          break;
+        }
+      }
     }
     if (!minutes || !running.length) return null;
-    const words = (s) =>
-      s
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, ' ')
-        .trim()
-        .split(' ');
-    const target = name.replace(/ timer$/, '');
+    const target = normal(name).replace(/ timer$/, '');
+    if (name && !target) return null;
     const matches =
       !target || target === 'timer'
         ? running
         : running.filter((q) => {
-            const parts = words(q.dish);
-            return words(target).every((x) => x && parts.includes(x));
+            const parts = normal(q.dish).split(' ');
+            if (target.split(' ').every((word) => parts.includes(word))) return true;
+            const source = recipes.find((r) =>
+              q.recipeId ? r.id === q.recipeId : normal(r.name) === normal(q.dish),
+            );
+            return [q.aliases, source?.aliases].some((aliases) =>
+              aliases?.some((alias) => normal(alias) === target),
+            );
           });
     return matches.length === 1 ? { id: matches[0].id, minutes } : null;
   }
 
-  // Dictation often omits commas. Restore one only when a whole phrase
-  // consists of known dishes and the speaker is already listing a menu.
+  // Dictation often omits commas. Only rewrite a phrase when the entire
+  // sequence resolves, preserving known multi-word names and unknown dishes.
   function mealText(text, planner, recipes) {
-    if (text.includes(',') || !/\band\b/i.test(text)) return text;
-    const entries = planner.interpret(text, recipes).entries || [];
-    const names = new Set(recipes.flatMap((r) => [r.name.toLowerCase(), ...(r.aliases || [])]));
-    for (const entry of entries) {
-      if (entry.recipe) continue;
-      const label = entry.label.toLowerCase();
-      const first = [...names].filter(
-        (name) => label.startsWith(name + ' ') && names.has(label.slice(name.length + 1)),
-      );
-      if (first.length === 1)
-        text = text.replace(
-          entry.label,
-          () => entry.label.slice(0, first[0].length) + ',' + entry.label.slice(first[0].length),
-        );
-    }
-    return text;
+    const { entries, menu } = planner.interpret(text, recipes);
+    if (!menu || entries.every((e) => e.recipe)) return text;
+    const names = new Set(recipes.flatMap((r) => [r.name, ...(r.aliases || [])]).map(normal));
+    let maxWords = 1;
+    for (const name of names) maxWords = Math.max(maxWords, name.split(' ').length);
+    const repaired = menu
+      .split(/([,;+])/)
+      .map((phrase) => {
+        const words = phrase.trim().split(/\s+/);
+        const dishes = [];
+        let i = 0;
+        while (i < words.length) {
+          if (i > 0 && /^(?:and|with|plus|&)$/i.test(words[i])) i++;
+          let end = Math.min(words.length, i + maxWords);
+          while (end > i && !names.has(normal(words.slice(i, end).join(' ')))) end--;
+          if (end === i) return phrase;
+          dishes.push(words.slice(i, end).join(' '));
+          i = end;
+        }
+        // "Chicken salad" by itself might be a single, unfamiliar dish.
+        if (dishes.length < 2 || (dishes.length === 2 && !/[,;+&]|\b(?:and|plus|with)\b/i.test(menu)))
+          return phrase;
+        return phrase.replace(phrase.trim(), () => dishes.join(', '));
+      })
+      .join('');
+    return repaired === menu ? text : text.replace(/\s+/g, ' ').replace(menu, () => repaired);
   }
 
   function listen(cooking, onSpeech, onState) {

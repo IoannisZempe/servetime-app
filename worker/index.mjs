@@ -3,6 +3,11 @@ import { insights } from './insights.mjs';
 
 // The production bundle includes the browser files so the API and app share one origin.
 const files = /* embed public */ {};
+const decoded = new Map();
+const personal = /* personal install */ false;
+// The standalone build has no implicit identity provider or network access.
+// The local server supplies trusted callbacks in process.
+const hosted = /* hosting adapter */ null;
 const maxPage = 4 * 1024 * 1024;
 class ImportError extends Error {
   constructor(message, status = 422) {
@@ -124,34 +129,45 @@ async function importRecipe(raw, ownHost, getPage) {
     clearTimeout(timeout);
   }
 }
-// Damp short bursts within a running worker. No persistent visitor logs.
-const imports = new Map();
-function acceptImport(request) {
-  const ip = request.headers.get('cf-connecting-ip');
-  if (!ip) return true;
+// Bounded, per-instance burst control. Without a trusted client address, apply
+// a shared limit instead of trusting arbitrary forwarded request headers.
+const recent = new Map();
+const limits = new Map([
+  ['/api/recipes/import', 12],
+  ['/api/feedback', 5],
+  ['/api/activity', 90],
+]);
+function validateSubmission(request, url, clientAddress) {
+  if (request.method !== 'POST') return json({ error: 'Use POST.' }, 405);
+  const site = request.headers.get('sec-fetch-site');
+  if (
+    request.headers.get('origin') !== url.origin ||
+    (site && site !== 'same-origin') ||
+    !/^application\/json(?:\s*;|$)/i.test(request.headers.get('content-type') || '')
+  )
+    return json({ error: 'Open ServeTime to send this request.' }, 403);
+  const bucket = url.pathname + ':' + (clientAddress || 'shared');
   const now = Date.now();
-  const recent = imports.get(ip);
-  if (recent && now < recent.expires) return ++recent.count <= 12;
-  if (imports.size >= 1024) {
-    for (const [key, value] of imports) if (now >= value.expires) imports.delete(key);
-    if (imports.size >= 1024) imports.delete(imports.keys().next().value);
+  const record = recent.get(bucket);
+  if (record && now < record.expires) {
+    if (++record.count > limits.get(url.pathname))
+      return json({ error: 'Please wait a minute and try again.' }, 429);
+    return null;
   }
-  imports.set(ip, { count: 1, expires: now + 60000 });
-  return true;
+  if (recent.size >= 2048) {
+    for (const [key, value] of recent) if (now >= value.expires) recent.delete(key);
+    if (recent.size >= 2048) recent.delete(recent.keys().next().value);
+  }
+  recent.set(bucket, { count: 1, expires: now + 60000 });
+  return null;
 }
 async function api(request, env) {
-  if (request.method !== 'POST') return json({ error: 'Use POST.' }, 405);
-  if (
-    !/^application\/json(?:\s*;|$)/i.test(request.headers.get('content-type') || '') ||
-    ['cross-site', 'same-site'].includes(request.headers.get('sec-fetch-site'))
-  )
-    return json({ error: 'Open ServeTime to import a recipe.' }, 403);
-  if (!acceptImport(request))
-    return json({ error: 'Several recipes were requested. Please try again in a minute.' }, 429);
+  if (typeof env.getPage !== 'function')
+    return json({ error: 'Link importing is unavailable on this server. Enter the recipe manually.' }, 503);
   const here = new URL(request.url);
   try {
     const payload = JSON.parse(await readLimited(request.body, 8192));
-    return json(await importRecipe(payload?.url, here.hostname, env?.getPage || fetch));
+    return json(await importRecipe(payload?.url, here.hostname, env.getPage));
   } catch (e) {
     return e instanceof ImportError
       ? json({ error: e.message }, e.status)
@@ -160,11 +176,20 @@ async function api(request, env) {
 }
 
 export default {
-  async fetch(request, env) {
-    const { pathname } = new URL(request.url);
-    if (['/api/activity', '/api/feedback', '/api/insights'].includes(pathname))
+  async fetch(request, bindings = {}) {
+    const url = new URL(request.url);
+    const { pathname } = url;
+    if (personal && pathname.startsWith('/api/') && pathname !== '/api/recipes/import')
+      return new Response('Not found', { status: 404 });
+    if (limits.has(pathname) || pathname === '/api/insights') {
+      const env = hosted && typeof bindings.authorize !== 'function' ? hosted(request, bindings) : bindings;
+      if (limits.has(pathname)) {
+        const error = validateSubmission(request, url, env.clientAddress);
+        if (error) return error;
+      }
+      if (pathname === '/api/recipes/import') return api(request, env);
       return insights(request, env, readLimited);
-    if (pathname === '/api/recipes/import') return api(request, env);
+    }
     if (!['GET', 'HEAD'].includes(request.method)) return new Response('Method not allowed', { status: 405 });
     const path =
       pathname === '/'
@@ -183,18 +208,20 @@ export default {
     };
     if (mime.startsWith('text/html')) {
       headers['content-security-policy'] =
-        "default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'";
+        "default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'";
+      headers['x-frame-options'] = 'DENY';
       if (path === '/insights.html') {
         headers['cache-control'] = 'private, no-store';
-        headers['content-security-policy'] += "; frame-ancestors 'none'";
       }
     }
-    const body =
-      request.method === 'HEAD'
-        ? null
-        : Uint8Array.fromBase64
+    if (request.method === 'HEAD') return new Response(null, { headers });
+    if (!decoded.has(path))
+      decoded.set(
+        path,
+        Uint8Array.fromBase64
           ? Uint8Array.fromBase64(bytes)
-          : Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0));
-    return new Response(body, { headers });
+          : Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0)),
+      );
+    return new Response(decoded.get(path), { headers });
   },
 };

@@ -8,17 +8,32 @@ const types = {
   '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
   '.woff2': 'font/woff2',
-  '.jpg': 'image/jpeg',
+  '.avif': 'image/avif',
   '.png': 'image/png',
   '.webmanifest': 'application/manifest+json',
   '.svg': 'image/svg+xml',
   '.txt': 'text/plain; charset=utf-8',
   '.md': 'text/plain; charset=utf-8',
 };
+const personal = process.argv.includes('--personal');
 const assets = {};
 for (const name of (await readdir('public', { recursive: true })).sort()) {
   const mime = types[extname(name)];
-  if (mime) assets['/' + name] = [mime, (await readFile(join('public', name))).toString('base64')];
+  if (mime)
+    assets['/' + name.replaceAll('\\', '/')] = [
+      mime,
+      (await readFile(join('public', name))).toString('base64'),
+    ];
+}
+if (personal) {
+  // Independent installs have no feedback database or owner identity.
+  for (const name of ['/insights.html', '/insights.js', '/insights.css', '/beta.js', '/feedback.css'])
+    delete assets[name];
+  const entry = assets['/index.html'];
+  const html = Buffer.from(entry[1], 'base64')
+    .toString('utf8')
+    .replace(/^.*(?:src="beta\.js"|href="feedback\.css").*\r?\n/gm, '');
+  entry[1] = Buffer.from(html).toString('base64');
 }
 const offline = Object.fromEntries(
   Object.entries(assets)
@@ -44,6 +59,7 @@ const insights = (await readFile('worker/insights.mjs', 'utf8')).replace(
   'const insights',
 );
 const worker = (await readFile('worker/index.mjs', 'utf8'))
+  .replace('/* personal install */ false', () => String(personal))
   .replace("import { insights } from './insights.mjs';", () => insights)
   .replace("import { extractRecipe } from './recipe.mjs';", () => recipe)
   .replace('/* embed public */ {}', () => JSON.stringify(assets));
@@ -56,5 +72,6 @@ if (
   throw Error('Incomplete Worker bundle');
 await mkdir('dist/server', { recursive: true });
 
+await writeFile('dist/server/package.json', '{"type":"module"}\n');
 await writeFile('dist/server/index.js', worker);
 console.log('Bundled ' + Object.keys(assets).length + ' public files and recipe importer.');

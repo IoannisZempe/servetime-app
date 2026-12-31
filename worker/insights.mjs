@@ -5,7 +5,6 @@ export const insights = (() => {
   const events = ['visit', 'plan', 'start', 'finish'];
   const windows = [1, 7, 30];
   const categories = ['general', 'idea', 'issue'];
-  const recent = new Map();
 
   function respond(data, status = 200) {
     return Response.json(data, {
@@ -26,39 +25,6 @@ export const insights = (() => {
     Object.keys(v).length === keys.length &&
     keys.every((k) => Object.hasOwn(v, k));
   const isReceipt = (v) => typeof v === 'string' && receipt.test(v);
-  function accept(request, feedback) {
-    // Short, bounded, in-memory throttle. No address goes into the database.
-    const ip = request.headers.get('cf-connecting-ip');
-    if (!ip) return true;
-    const time = Date.now();
-    const bucket = (feedback ? 'f' : 'a') + ip;
-    const last = recent.get(bucket);
-    if (last && time < last.until) return ++last.hits <= (feedback ? 5 : 90);
-    if (recent.size >= 2048) {
-      for (const [key, item] of recent) if (time >= item.until) recent.delete(key);
-      if (recent.size >= 2048) recent.delete(recent.keys().next().value);
-    }
-    recent.set(bucket, { hits: 1, until: time + 60000 });
-    return true;
-  }
-  async function authorize(request, env) {
-    // The local adapter is supplied in process by the loopback server only.
-    if (typeof env?.isLocalOwner === 'function' && env.isLocalOwner(request)) return 200;
-    const subject = request.headers.get('oai-authenticated-user-id');
-    const email = request.headers.get('oai-authenticated-user-email')?.trim().toLowerCase();
-    if (!subject || !email) return 401;
-    const owner = env?.SERVETIME_OWNER_EMAIL?.trim().toLowerCase();
-    if (!owner || email !== owner) return 403;
-    // Bootstrap from the configured owner's signed-in email, then pin the site-scoped ID.
-    const db = env.DB;
-    const prior = await db.prepare('SELECT subject FROM owner WHERE slot=1').first();
-    if (prior) return prior.subject === subject ? 200 : 403;
-    const [, read] = await db.batch([
-      db.prepare('INSERT INTO owner (slot,subject) VALUES (1,?) ON CONFLICT(slot) DO NOTHING').bind(subject),
-      db.prepare('SELECT subject FROM owner WHERE slot=1'),
-    ]);
-    return read.results[0]?.subject === subject ? 200 : 403;
-  }
 
   async function record(db, body, today) {
     if (!Array.isArray(body) || body.length < 1 || body.length > 20)
@@ -114,12 +80,21 @@ export const insights = (() => {
   }
   async function report(db, params, today) {
     const days = Number(params.get('days') || 7);
-    const offset = Number(params.get('offset') || 0);
-    if (!windows.includes(days) || !Number.isSafeInteger(offset) || offset < 0 || offset > 1000000)
+    if (!windows.includes(days) || (params.has('offset') && params.get('offset') !== '0'))
       return problem(400, 'Check the report period.');
     const from = today - days + 1;
     const start = from * msDay;
     const end = (today + 1) * msDay;
+    let before = end,
+      tieBreaker = '';
+    const cursor = params.get('cursor');
+    if (cursor) {
+      const marker = /^(\d{1,15})\.([0-9a-f-]{36})$/.exec(cursor);
+      if (!marker || !isReceipt(marker[2])) return problem(400, 'Invalid page cursor.');
+      before = Number(marker[1]);
+      tieBreaker = marker[2];
+      if (before < start || before >= end) return problem(400, 'Refresh the report to continue.');
+    }
     // Count each browser only on its first active day in this range. Later visits
     // have a previous day within the range, so no visitor ID is needed.
     const [activity, summary, inbox] = await db.batch([
@@ -142,9 +117,9 @@ export const insights = (() => {
         .bind(start, end),
       db
         .prepare(
-          'SELECT received,category,rating,message FROM feedback WHERE received>=? AND received<? ORDER BY received DESC,receipt DESC LIMIT 20 OFFSET ?',
+          'SELECT received,receipt,category,rating,message FROM feedback WHERE received>=? AND (received,receipt)<(?,?) ORDER BY received DESC,receipt DESC LIMIT 21',
         )
-        .bind(start, end, offset),
+        .bind(start, before, tieBreaker),
     ]);
     const rows = new Map(activity.results.map((r) => [r.day, r]));
     const series = Array.from(
@@ -163,7 +138,16 @@ export const insights = (() => {
     const totals = {};
     for (const key of ['visitors', 'newVisitors', 'plans', 'starts', 'finishes'])
       totals[key] = series.reduce((sum, row) => sum + row[key], 0);
-    return respond({ series, totals, feedback: summary.results[0], items: inbox.results });
+    // Keep paging below the last displayed row even if newer feedback arrives.
+    const last = inbox.results[19];
+    const nextCursor = inbox.results.length > 20 ? last.received + '.' + last.receipt : null;
+    const items = inbox.results.slice(0, 20).map(({ received, category, rating, message }) => ({
+      received,
+      category,
+      rating,
+      message,
+    }));
+    return respond({ series, totals, feedback: summary.results[0], items, nextCursor });
   }
   return async function insights(request, env, readLimited) {
     const url = new URL(request.url);
@@ -172,25 +156,19 @@ export const insights = (() => {
     try {
       if (url.pathname === '/api/insights') {
         if (request.method !== 'GET') return problem(405, 'Use GET.');
-        const permission = await authorize(request, env);
-        if (permission !== 200)
-          return problem(
-            permission,
-            permission === 401 ? 'Sign in to view insights.' : 'Only the site owner can view insights.',
-          );
+        const access = typeof env?.authorize === 'function' ? await env.authorize(request) : null;
+        if (access?.status !== 200) {
+          const status = access?.status === 403 ? 403 : 401;
+          const path = access?.authPath;
+          const authPath =
+            typeof path === 'string' && /^\/(?![\/\\])/.test(path) && new URL(path, url).origin === url.origin
+              ? path
+              : null;
+          return respond({ error: 'Owner access is required.', authPath }, status);
+        }
         return await report(env.DB, url.searchParams, today);
       }
-      if (request.method !== 'POST') return problem(405, 'Use POST.');
-      const origin = request.headers.get('origin');
-      const site = request.headers.get('sec-fetch-site');
-      if (
-        origin !== url.origin ||
-        (site && site !== 'same-origin') ||
-        !/^application\/json(?:\s*;|$)/i.test(request.headers.get('content-type') || '')
-      )
-        return problem(403, 'Open ServeTime to send this request.');
       const feedback = url.pathname === '/api/feedback';
-      if (!accept(request, feedback)) return problem(429, 'Please wait a minute and try again.');
       let body;
       try {
         body = JSON.parse(await readLimited(request.body, 8192));

@@ -1,6 +1,7 @@
 (() => {
   'use strict';
   const P = window.Planner,
+    Session = window.Session,
     catalog = window.Recipes,
     $ = (s) => document.querySelector(s),
     I = window.icon;
@@ -17,13 +18,21 @@
   G.applyDemos(catalog);
   const key = 'servetime:1',
     example = 'Chicken, roast potatoes and vegetables';
-  const clock = (t) => P.local(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  const timeFormatter = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+  const clock = (t) => timeFormatter.format(P.local(t));
+  const shortClock = (t) =>
+    timeFormatter
+      .formatToParts(P.local(t))
+      .filter((p) => p.type !== 'dayPeriod')
+      .map((p) => p.value)
+      .join('')
+      .trim();
   const day = (t) =>
     P.dateVal(t) === P.dateVal(P.now())
       ? 'Today'
       : P.dateVal(t) === P.dateVal(P.nextDay(P.now()))
         ? 'Tomorrow'
-        : P.local(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+        : P.local(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
   const when = (t) => (day(t) === 'Today' ? clock(t) : day(t) + ' · ' + clock(t));
   const duration = (n) => {
     n = Math.max(0, Math.round(n));
@@ -39,17 +48,23 @@
     );
   };
   const initialMeal = () => P.meal([], P.targetFor('19:00'), 'Dinner plan');
-  let db = { meal: initialMeal(), saved: [], custom: [], sound: true },
-    permanent = true;
+  let permanent = true,
+    raw = null;
   try {
-    const prev = JSON.parse(localStorage.getItem(key));
-    if (prev?.meal?.dishes && prev.saved && prev.custom) {
-      P.schedule(prev.meal);
-      db = prev;
-    }
+    raw = localStorage.getItem(key);
   } catch {
     permanent = false;
   }
+  const { data: db, recovered } = Session.restore(raw, {
+    meal: initialMeal(),
+    saved: [],
+    custom: [],
+    sound: true,
+    unit: Session.defaultUnit(navigator.language),
+  });
+  let pendingRecovery = recovered;
+  const temp = (text) => Session.temperature(text, db.unit);
+  G.setTemperature(db.unit);
   for (const dish of [db.meal, ...db.saved].flatMap((x) => x.dishes)) {
     const recipe = catalog.find((x) => x.id === dish.recipeId);
     for (const step of dish.steps)
@@ -73,11 +88,19 @@
     lastMinute = -1,
     lock = null,
     audio = null;
-  const alerted = new Set();
+  let alerted = new Set(),
+    scheduleFailed = false;
   function persist() {
     db.meal = m;
     try {
+      // Back up an unreadable record before the first user change. If the
+      // backup cannot be written, leave the original in place.
+      if (pendingRecovery) {
+        localStorage.setItem(key + ':recovery:' + Date.now(), raw);
+        pendingRecovery = false;
+      }
       localStorage.setItem(key, JSON.stringify(db));
+      permanent = true;
     } catch {
       permanent = false;
     }
@@ -128,6 +151,7 @@
     }
   });
   function button(key, label, icon = '', cls = 'btn', id = '', extra = '') {
+    if (key === 'feedback' && !Beta) return '';
     return `<button type="button" class="${cls}" data-action="${key}" data-id="${esc(id)}" ${extra}>${icon ? I(icon, 18) : ''}${esc(label)}</button>`;
   }
   const tool = (key, icon, label, id = '', cls = 'iconbtn') =>
@@ -136,7 +160,7 @@
   const kindText = { oven: 'Oven', prep: 'Prep', stove: 'Stovetop', rest: 'Rest', heat: 'Oven' };
   const img = (item, cls = '') =>
     item.photo != null
-      ? `<div class="photo ${cls}" aria-hidden="true"><img draggable="false" alt="" src="assets/kitchen.jpg" style="--column:${item.photo % 3};--row:${Math.floor(item.photo / 3)}"></div>`
+      ? `<div class="photo ${cls}" aria-hidden="true"><img draggable="false" alt="" src="assets/kitchen.avif" style="--column:${item.photo % 3};--row:${Math.floor(item.photo / 3)}"></div>`
       : `<div class="photo fallback ${cls}">${I('dish', 52)}</div>`;
   const rowTitle = (v, idx) => `<div class="dish-label">${dot(idx)}<span>${esc(v.name)}</span></div>`;
   const draftOf = (x) => {
@@ -146,7 +170,7 @@
     delete a.begun;
     return a;
   };
-  const signature = (x) => JSON.stringify([x.title, x.target, x.dishes, x.settings, x.heatMinutes]);
+  const signature = Session.signature;
   const isSaved = () => db.saved.some((x) => signature(x) === signature(m));
   function pageHeader() {
     const install = Device.installed() ? '' : button('install', 'Install app', 'install', 'btn newbtn');
@@ -182,18 +206,59 @@
    .join('')}</nav>
  ${action}</div>`;
   }
+  class ScheduleFailure extends Error {}
+  function compute(fn, ...args) {
+    try {
+      return fn(...args);
+    } catch (cause) {
+      throw new ScheduleFailure('Unable to calculate cooking times', { cause });
+    }
+  }
+  const schedule = (...args) => compute(P.schedule, ...args);
+  function guard(fn) {
+    return (...args) => {
+      try {
+        return fn(...args);
+      } catch (error) {
+        if (!(error instanceof ScheduleFailure)) throw error;
+        scheduleFailed = true;
+        uiClose();
+        pageHeader();
+        const timers = m.dishes
+          .flatMap((d) => d.steps)
+          .concat({ id: 'heat', label: 'Preheat oven' })
+          .map((step) => {
+            const progress = m.progress[step.id];
+            if (!progress || progress.done != null) return '';
+            return `<p>${esc(step.label)} · <strong data-until="${progress.until}">${countdown(progress.until - P.now())}</strong></p>`;
+          })
+          .join('');
+        main.innerHTML = `<section class="empty" role="alert"><h2>Couldn’t update the cooking schedule</h2>
+          <p>Your meal is still here. Try again to resume scheduling and alerts.</p>${timers}
+          <div class="actions">${button('retry-plan', 'Retry schedule', 'refresh', 'btn mainbtn')}
+          ${m.live ? button('end', 'End cooking') : button('new', 'New meal')}</div></section>`;
+      }
+    };
+  }
   function render() {
+    scheduleFailed = false;
     pageHeader();
     lastMinute = Math.floor(P.now());
     if (page === 'recipes') main.innerHTML = libraryPage();
     else if (page === 'saved') main.innerHTML = savedPage();
     else if (composing) main.innerHTML = composePage();
     else main.innerHTML = planner();
+    if (pendingRecovery)
+      main.insertAdjacentHTML(
+        'afterbegin',
+        '<p class="notice storage-warning">Some of your saved data was unreadable. The original is preserved on this device.</p>',
+      );
     if (!permanent)
       main.insertAdjacentHTML(
         'afterbegin',
-        '<p class="notice">Browser storage is unavailable. Changes will last for this session only.</p>',
+        '<p class="notice storage-warning">Browser storage is unavailable. Changes will last for this session only.</p>',
       );
+    observeLanes();
     if (m.live) tick();
   }
   function update(msg, close = true) {
@@ -212,7 +277,7 @@
     window.scrollTo({ top: 0, behavior: 'instant' });
   }
   function setMeal(x, msg) {
-    Beta.track('plan');
+    Beta?.track('plan');
     stopListening?.();
     composing = false;
     entry = null;
@@ -246,8 +311,7 @@
  <div class="actions">${live ? `${tool('sound', db.sound ? 'bell' : 'bellOff', db.sound ? 'Mute timer sounds' : 'Enable timer sounds', '', 'iconbtn bordered')}${button('end', s.complete ? 'Finish' : 'End', s.complete ? 'check' : 'stop', s.complete ? 'btn mainbtn' : 'btn', '', 'aria-label="' + (s.complete ? 'Finish meal' : 'End cooking') + '"')}` : `${tool('save', 'saved', isSaved() ? 'Saved meal' : 'Save meal', '', 'iconbtn bordered ' + (isSaved() ? 'filled' : ''))}${button('add', 'Add dish', 'plus', 'btn addbtn')}${button('begin', 'Start cooking', 'play', 'btn mainbtn')}`}</div>
  </div>`;
   }
-  function planner() {
-    const s = P.schedule(m);
+  function planner(s = schedule(m)) {
     let note = '';
     if (m.live && s.slip > 0 && !s.complete)
       note = `<div class="notice late">${I('clock')}<span><b>New serving time · ${when(s.finish)}</b> &nbsp;${duration(s.slip)} later than planned. Started steps keep their timers.</span></div>`;
@@ -260,7 +324,7 @@
       return s.finish - end >= 5 ? [esc(dish.name) + ' at ' + clock(end)] : [];
     });
     if (early.length && !s.complete)
-      note += `<div class="notice staggered">${I('info')}<span><b>Finishing early</b> · ${early.join(' · ')}. Plan to <a href="https://www.fda.gov/food/buy-store-serve-safe-food/serving-safe-buffets" rel="noopener" target="_blank">hold hot dishes at 60°C (140°F) or above</a> until serving.</span></div>`;
+      note += `<div class="notice staggered">${I('info')}<span><b>Finishing early</b> · ${early.join(' · ')}. Plan to <a href="https://www.fda.gov/food/buy-store-serve-safe-food/serving-safe-buffets" rel="noopener" target="_blank">hold hot dishes at ${temp('60°C (140°F)')} or above</a> until serving.</span></div>`;
     return `${hero(s)}${note}${m.live ? liveSection(s) : `<section class="cards" aria-label="Dishes on this menu">${m.dishes.map((d, i) => dishCard(d, i, s)).join('')}</section>`}
  <section class="timeline-panel"><div class="panel-top"><h2>Cooking timeline</h2>
  <div class="panel-tools"><div class="switch" aria-label="Schedule view">${[
@@ -268,7 +332,14 @@
    ['steps', 'Steps', 'list'],
  ]
    .map(([k, l, ic]) =>
-     button(k, l, ic, 'seg ' + (view === k ? 'chosen' : ''), '', 'aria-pressed="' + (view === k) + '"'),
+     button(
+       k,
+       l,
+       ic,
+       'seg ' + (view === k ? 'chosen' : ''),
+       '',
+       'aria-label="' + l + '" aria-pressed="' + (view === k) + '"',
+     ),
    )
    .join('')}</div>
  ${m.live ? '' : tool('settings', 'tune', 'Kitchen settings', '', 'iconbtn kitchen-btn')}</div></div>
@@ -279,8 +350,35 @@
     const st = s.steps.find((t) => t.di === i);
     return `<article class="dish-card c${i % 6}"><button type="button" data-action="dish" data-id="${i}" class="dish-open" aria-label="View ${esc(d.name)}">${img(d)}
  <div class="caption"><div class="dish-label">${dot(i)}<span>${esc(d.name)}</span></div>
- <div class="cardmeta">${I('clock', 15)} ${duration(P.duration(d))}<i></i>Start ${clock(st.start)}</div></div></button>
+ <div class="cardmeta">${I('clock', 15)} ${duration(P.duration(d))}<i></i>${st ? 'Start ' + clock(st.start) : 'Timing unavailable'}</div></div></button>
  ${tool('options', 'dots', 'Options for ' + d.name, i, 'iconbtn more')}</article>`;
+  }
+  // Keep the colored bars proportional while giving short steps a larger,
+  // non-overlapping touch area. Reserve space for each remaining control.
+  function sizeLane(lane) {
+    const bars = [...lane.querySelectorAll('.bar')];
+    const width = lane.getBoundingClientRect().width;
+    const min = Math.min(44, width / bars.length);
+    let edge = 0;
+    bars.forEach((bar, i) => {
+      const x = (width * Number(bar.dataset.left)) / 100;
+      const w = (width * Number(bar.dataset.width)) / 100;
+      const limit = width - min * (bars.length - i - 1);
+      const left = Math.max(edge, Math.min(x - Math.max(0, min - w) / 2, limit - min));
+      edge = Math.min(limit, Math.max(left + min, x + w));
+      bar.style.left = left + 'px';
+      bar.style.width = edge - left + 'px';
+      bar.firstElementChild.style.left = x - left + 'px';
+      bar.firstElementChild.style.width = w + 'px';
+    });
+  }
+  const laneObserver = new ResizeObserver((entries) => entries.forEach((entry) => sizeLane(entry.target)));
+  function observeLanes() {
+    laneObserver.disconnect();
+    main.querySelectorAll('.lane').forEach((lane) => {
+      sizeLane(lane);
+      laneObserver.observe(lane);
+    });
   }
   function chart(s) {
     const total = Math.max(1, s.finish - s.start);
@@ -295,8 +393,9 @@
     }
     const active = m.live && !s.complete && P.now() >= s.start && P.now() < s.finish;
     const heat = s.steps.find((q) => q.id === 'heat');
-    return `<div class="chart">
- <div class="axis"><span class="axis-title">DISH</span><div class="scale"><span class="first">${clock(s.start)}</span>${ticks.map((v, i) => `<span class="tick tick-${i} ${pct(v) > 72 || pct(v) < 23 ? 'edge' : ''}" style="left:${pct(v)}%">${clock(v).replace(/ [AP]M/, '')}</span>`).join('')}<span class="last">${I('flag', 14)}${clock(s.finish)}</span></div></div>
+    const minWidth = Math.max(...m.dishes.map((d) => d.steps.length)) * 44;
+    return `<div class="chart" style="--step-space:${minWidth}px">
+ <div class="axis"><span class="axis-title">DISH</span><div class="scale"><span class="first">${clock(s.start)}</span>${ticks.map((v, i) => `<span class="tick tick-${i} ${pct(v) > 72 || pct(v) < 23 ? 'edge' : ''}" style="left:${pct(v)}%">${shortClock(v)}</span>`).join('')}<span class="last">${I('flag', 14)}${clock(s.finish)}</span></div></div>
  <div class="chart-content"><div class="grid-lines">${ticks.map((v, i) => `<i class="tick-${i} ${pct(v) > 72 || pct(v) < 23 ? 'edge' : ''}" style="left:${pct(v)}%"></i>`).join('')}${active ? `<b style="left:${pct(P.now())}%"></b>` : ''}</div>
  ${m.dishes
    .map((d, i) => {
@@ -308,12 +407,12 @@
          w = (span / total) * 100;
        const caption = q.short || kindText[q.kind],
          desc = q.label + ' · ' + clock(q.start) + ' – ' + clock(q.end);
-       return `<button type="button" class="bar ${q.kind} ${q.status}" data-action="step" data-id="${q.id}" style="left:${pct(q.start)}%;width:${w}%" aria-label="${esc(d.name + ' · ' + desc)}" title="${esc(desc)}"><span>${esc(caption)}${w >= 25 ? `<small> · ${duration(span)}</small>` : ''}</span>${I(q.kind, 15)}</button>`;
+       return `<button type="button" class="bar" data-action="step" data-id="${q.id}" data-left="${pct(q.start)}" data-width="${w}" aria-label="${esc(d.name + ' · ' + desc)}" title="${esc(desc)}"><span class="bar-face ${q.kind} ${q.status}"><span>${esc(caption)}${w >= 25 ? `<small> · ${duration(span)}</small>` : ''}</span>${I(q.kind, 15)}</span></button>`;
      })
      .join('')}</div></div>`;
    })
    .join('')}</div></div>
- <div class="chart-foot">${heat ? `<button class="heat-link" data-action="step" data-id="heat">${I('oven', 19)}<span>Preheat oven${heat.byRecipe ? ' as directed' : ' to <b>200°C</b>'} at <b>${clock(heat.start)}</b></span></button>` : `<span>${I('clock', 18)} Start at <b>${clock(s.start)}</b></span>`}<span class="total">${I('timer', 17)} ${duration(total)} total</span></div>`;
+ <div class="chart-foot">${heat ? `<button class="heat-link" data-action="step" data-id="heat">${I('oven', 19)}<span>Preheat oven${heat.byRecipe ? ' as directed' : ' to <b>' + (db.unit === 'F' ? '400°F' : '200°C') + '</b>'} at <b>${clock(heat.start)}</b></span></button>` : `<span>${I('clock', 18)} Start at <b>${clock(s.start)}</b></span>`}<span class="total">${I('timer', 17)} ${duration(total)} total</span></div>`;
   }
   function guideButton(q, mode = 'guide') {
     const code = G.nameOf(q);
@@ -326,7 +425,7 @@
       .map(
         (q) => `<button class="task-row c${q.di < 0 ? 'x' : q.di % 6}" data-action="step" data-id="${q.id}">
  <time>${clock(q.start)}</time><span class="route">${q.status === 'done' ? I('checkcircle', 19) : '<i class="dot"></i>'}</span>
- <span class="task-content"><strong>${esc(q.label)}</strong><small>${esc(q.dish)} · ${duration(q.mins)}${q.status === 'running' ? ' · In progress' : q.status === 'done' ? ' · Done' : ''}</small>${G.nameOf(q) ? '<span class="watch-label">' + I('play', 12) + ' Watch step</span>' : ''}</span><span class="task-note">${esc(q.info)}</span>
+ <span class="task-content"><strong>${esc(q.label)}</strong><small>${esc(q.dish)} · ${duration(q.mins)}${q.status === 'running' ? ' · In progress' : q.status === 'done' ? ' · Done' : ''}</small>${G.nameOf(q) ? '<span class="watch-label">' + I('play', 12) + ' Watch step</span>' : ''}</span><span class="task-note">${esc(temp(q.info))}</span>
  </button>`,
       )
       .join(
@@ -347,7 +446,7 @@
    .map((q) => {
      const on = q.status === 'running';
      return `<article class="live-card c${q.di < 0 ? 'x' : q.di % 6}"><div class="live-line">${rowTitle({ name: q.dish }, q.di < 0 ? 'x' : q.di)}<strong ${on ? 'data-until="' + q.until + '"' : ''}>${on ? countdown(q.until - P.now()) : clock(q.start)}</strong></div>
-  <div class="cue"><h3>${esc(q.label)}</h3>${guideButton(q, 'step')}</div><p>${esc(q.info)}</p><div class="actions">
+  <div class="cue"><h3>${esc(q.label)}</h3>${guideButton(q, 'step')}</div><p>${esc(temp(q.info))}</p><div class="actions">
   ${on ? button('delay', '+5 min', '', 'btn', q.id) + button('finish', 'Done', 'check', 'btn mainbtn', q.id) : button('run', q.start > Math.floor(P.now()) ? 'Start early' : 'Start step', 'play', 'btn mainbtn', q.id)}
   ${tool('step', 'dots', 'Timing options for ' + q.label, q.id)}</div></article>`;
    })
@@ -365,14 +464,14 @@
         .filter((d) => d.name.toLowerCase().includes(focusSearch.toLowerCase()))
         .map(
           (d) =>
-            `<article class="dish-card"><button class="dish-open" data-action="recipe" data-id="${d.id}">${img(d)}<div class="caption"><div class="dish-label">${esc(d.name)}</div><div class="cardmeta">${I('clock', 16)} ${duration(P.duration(d))}<i></i>${d.steps.length} steps</div></div></button>${m.live ? '' : tool('include', 'plus', 'Add ' + d.name + ' to meal', d.id, 'iconbtn more')}</article>`,
+            `<article class="dish-card"><button class="dish-open" data-action="recipe" data-id="${d.id}">${img(d)}<div class="caption"><div class="dish-label">${esc(d.name)}</div><div class="cardmeta">${I('clock', 16)} ${duration(P.duration(d))}<i></i>${db.custom.includes(d) ? '<strong class="custom-tag">Custom</strong>' : d.steps.length + ' steps'}</div></div></button>${m.live ? '' : tool('include', 'plus', 'Add ' + d.name + ' to meal', d.id, 'iconbtn more')}</article>`,
         )
         .join('') || '<p class="empty-note">No recipes found. Try a different name or create a recipe.</p>'
     );
   }
   function savedPage() {
     return `<div class="meal-head"><div class="lead"><h1>Saved meals</h1><p>Keep a menu and its timings on this device.</p></div>${m.live || !m.dishes.length ? '' : button('save', 'Save current meal', 'saved', 'btn mainbtn')}</div>
- <section class="saved-list">${db.saved.length ? db.saved.map((s) => `<article class="saved-card">${img(s.dishes[0])}<div class="saved-info"><h3>${esc(s.title)}</h3><p>${esc(s.dishes.map((d) => d.name).join(' · '))}</p><small>${duration(s.target - P.schedule(s).start)} · Serve at ${clock(s.target)}</small></div><div class="actions">${button('load', 'Use meal', '', 'btn', s.saveId)}${tool('delete-plan', 'trash', 'Delete ' + s.title, s.saveId)}</div></article>`).join('') : `<div class="empty">${I('saved', 33)}<h2>No saved meals yet</h2><p>Use the bookmark in your planner to keep a meal for next time.</p>${button('planner', 'Back to planner', '', 'btn mainbtn')}</div>`}</section>`;
+ <section class="saved-list">${db.saved.length ? db.saved.map((s) => `<article class="saved-card">${img(s.dishes[0])}<div class="saved-info"><h3>${esc(s.title)}</h3><p>${esc(s.dishes.map((d) => d.name).join(' · '))}</p><small>${duration(s.target - schedule(s).start)} · Serve at ${clock(s.target)}</small></div><div class="actions">${button('load', 'Use meal', '', 'btn', s.saveId)}${tool('delete-plan', 'trash', 'Delete ' + s.title, s.saveId)}</div></article>`).join('') : `<div class="empty">${I('saved', 33)}<h2>No saved meals yet</h2><p>Use the bookmark in your planner to keep a meal for next time.</p>${button('planner', 'Back to planner', '', 'btn mainbtn')}</div>`}</section>`;
   }
 
   function footer(label, cancel = 'Cancel') {
@@ -409,7 +508,7 @@
   }
   function addToMeal(rec) {
     if (composing) {
-      Beta.track('plan');
+      Beta?.track('plan');
       const t = entry && P.at(entry.date, entry.time);
       m = configuredMeal([], t && t >= Math.floor(P.now()) ? t : P.targetFor('19:00'), 'Dinner plan');
       composing = false;
@@ -422,7 +521,7 @@
   function composePage() {
     entry ??= { text: m.dishes.length ? '' : example, date: P.dateVal(P.targetFor('19:00')), time: '19:00' };
     return `<section class="composer">
-    <div class="supper"><img src="assets/supper.jpg" fetchpriority="high" alt="Lemon chicken, crisp roast potatoes and seasonal vegetables"></div>
+    <div class="supper"><img src="assets/supper.avif" fetchpriority="high" alt="Lemon chicken, crisp roast potatoes and seasonal vegetables"></div>
     <div class="composer-copy">
       ${m.dishes.length ? button('return-plan', 'Back to ' + m.title, 'back', 'textbtn return-plan') : ''}
       <h1>What’s for dinner?</h1>
@@ -444,7 +543,7 @@
       <div><h2 id="idea-label">Dinner ideas</h2>${button('recipes', 'All recipes', 'arrow', 'textbtn')}</div>
       <div class="menus">${menus
         .map(({ name, ids }, i) => {
-          const plan = P.schedule(
+          const plan = schedule(
             configuredMeal(
               ids.map((idx) => P.portion(catalog[idx])),
               P.targetFor('19:00'),
@@ -486,7 +585,7 @@
       return toast('Listening stopped.');
     }
     if (!Voice.available) return;
-    if (m.live && !P.schedule(m).steps.some((q) => q.status === 'running'))
+    if (m.live && !schedule(m).steps.some((q) => q.status === 'running'))
       return toast('Start a timer before adding time by voice.');
     if (voiceExplained === (m.live ? 'timers' : 'describe')) return listen();
     modal(
@@ -512,20 +611,20 @@
     try {
       stopListening = Voice.listen(
         m.live,
-        (text) => {
+        guard((text) => {
           if (!m.live && $('#prompt')) {
             $('#prompt').value = Voice.mealText(text.slice(0, 650), P, recipes()).slice(0, 650);
             newInput();
             return toast('Check the dishes and serving time.');
           }
           if (!m.live || page !== 'planner' || document.hidden) return;
-          const running = P.schedule(m).steps.filter((q) => q.status === 'running');
-          const command = Voice.parseDelay(text, running);
+          const running = schedule(m).steps.filter((q) => q.status === 'running');
+          const command = Voice.parseDelay(text, running, recipes());
           if (!command) return toast('No change. Try “Add five minutes to the chicken.”');
           const dish = running.find((q) => q.id === command.id).dish;
           cookAction('delay', command.id, command.minutes);
-          toast(`${dish} +${command.minutes} min · Ready by ${when(P.schedule(m).finish)}`);
-        },
+          toast(`${dish} +${command.minutes} min · Ready by ${when(schedule(m).finish)}`);
+        }),
         (message) => {
           stopListening = null;
           micState();
@@ -547,7 +646,7 @@
     form(
       'Set cooking times',
       'unknown',
-      `<p>These dishes need timings. Set the minutes and cooking method for each one.</p>${draft.entries.map((e, i) => (e.recipe ? '' : `<fieldset class="unknown"><legend>${esc(e.label)}</legend><div class="mini-fields"><label class="field">Prep (min)<input id="p${i}" type="number" value="5" min="0" max="720" required></label><label class="field">Cook (min)<input id="c${i}" type="number" min="1" max="720" required placeholder="Minutes"></label><label class="field">Method<select id="k${i}">${methodOptions('stove')}</select></label></div></fieldset>`)).join('')}<p class="helper">The oven is shared at 200°C (400°F). Use your own recipe for temperature and doneness checks.</p>`,
+      `<p>These dishes need timings. Set the minutes and cooking method for each one.</p>${draft.entries.map((e, i) => (e.recipe ? '' : `<fieldset class="unknown"><legend>${esc(e.label)}</legend><div class="mini-fields"><label class="field">Prep (min)<input id="p${i}" type="number" value="5" min="0" max="720" required></label><label class="field">Cook (min)<input id="c${i}" type="number" min="1" max="720" required placeholder="Minutes"></label><label class="field">Method<select id="k${i}">${methodOptions('stove')}</select></label></div></fieldset>`)).join('')}<p class="helper">The oven is shared at ${temp('200°C (400°F)')}. Use your own recipe for temperature and doneness checks.</p>`,
       'Create plan',
     );
   }
@@ -587,7 +686,12 @@
           : day(draft.target) === 'Today'
             ? 'Tonight’s dinner'
             : 'Dinner plan';
-    setMeal(configuredMeal(dishes, draft.target, title));
+    setMeal(
+      configuredMeal(dishes, draft.target, title),
+      draft.servings
+        ? 'Planning for ' + draft.servings + '. Check portions in each recipe. Quantities are unchanged.'
+        : '',
+    );
     draft = null;
   }
   function picker() {
@@ -752,14 +856,14 @@
   }
   function details(d, i = null) {
     const isPlan = i !== null;
-    const s = P.schedule(m);
+    const s = schedule(m);
     const list = isPlan ? s.steps.filter((a) => a.di === i) : d.steps;
     modal(
       d.name,
-      `${img(d, 'feature')}<div class="submeta">${I('clock', 18)} ${duration(P.duration(d))} · ${d.steps.length} steps${isPlan ? ' · Start ' + when(list[0].start) : ''}</div>
+      `${img(d, 'feature')}<div class="submeta">${I('clock', 18)} ${duration(P.duration(d))} · ${d.steps.length} steps${isPlan && list.length ? ' · Start ' + when(list[0].start) : ''}</div>
  ${sourceLine(d)}
  ${d.ingredients ? `<details><summary>Ingredients</summary><p class="lines">${esc(d.ingredients)}</p></details>` : ''}
- <div class="instructions">${list.map((q) => `<div><div class="instruction-title"><h3>${esc(q.label)}</h3><span>${isPlan ? clock(q.start) + ' · ' : ''}${duration(q.mins)}</span></div><p>${esc(q.info)}</p>${guideButton(q)}</div>`).join('')}</div>
+ <div class="instructions">${list.map((q) => `<div><div class="instruction-title"><h3>${esc(q.label)}</h3><span>${isPlan ? clock(q.start) + ' · ' : ''}${duration(q.mins)}</span></div><p>${esc(temp(q.info))}</p>${guideButton(q)}</div>`).join('')}</div>
  <div class="form-actions">${!m.live ? (isPlan ? button('edit', 'Edit dish', 'pencil', 'btn', i) + button('close', 'Done', 'check', 'btn mainbtn') : button('edit-recipe', db.custom.some((r) => r.id === d.id) ? 'Edit recipe' : 'Customize', 'pencil', 'btn', d.id) + button('include', 'Add to meal', 'plus', 'btn mainbtn', d.id)) : button('close', 'Close', '', 'btn mainbtn')}</div>`,
     );
   }
@@ -789,6 +893,7 @@
             `<label class="field">${label}<select id="${k}">${[1, 2, 3, 4, 5, 6].map((n) => `<option value="${n}" ${n === m.settings[k] ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`,
         )
         .join('')}</div>
+ <label class="field">Temperature display<select id="unit"><option value="C" ${db.unit === 'C' ? 'selected' : ''}>Celsius (°C)</option><option value="F" ${db.unit === 'F' ? 'selected' : ''}>Fahrenheit (°F)</option></select></label>
  <label class="field">Preheating time (minutes)<input id="warm" type="number" required min="1" max="120" value="${m.heatMinutes || 15}"></label>
  <p class="helper">ServeTime schedules one hands-on prep step at a time. Oven dishes use one rack each. Check the temperatures before sharing the oven. Stovetop steps use one burner each.</p>
  <p class="helper">Times are estimates. Check doneness with a food thermometer. <a href="https://www.foodsafety.gov/food-safety-charts/safe-minimum-internal-temperatures" target="_blank" rel="noopener">Temperature guide</a></p>`,
@@ -879,10 +984,10 @@
     });
     if (!steps.length || steps.some((s) => !s.label)) return error('Give each step a name.');
     const rec = { ...edit.src, name, steps, ingredients: $('#ingredients').value.trim() };
-    const old = P.schedule(m);
+    const old = schedule(m);
     if (edit.mode === 'plan') {
       m.dishes[edit.i] = rec;
-      update(whenChanged(old, P.schedule(m)));
+      update(whenChanged(old, schedule(m)));
       return;
     }
     if (!db.custom.some((d) => d.id === rec.id)) {
@@ -892,7 +997,7 @@
     db.custom = [rec, ...db.custom.filter((d) => d.id !== rec.id)];
     if (!m.live && ($('#add-import')?.checked ?? edit.mode === 'both')) {
       addToMeal(rec);
-      update(whenChanged(old, P.schedule(m)));
+      update(whenChanged(old, schedule(m)));
     } else {
       focusSearch = '';
       page = 'recipes';
@@ -917,13 +1022,13 @@
     };
   }
   function stepModal(id) {
-    const plan = P.schedule(m),
+    const plan = schedule(m),
       q = plan.steps.find((x) => x.id === id);
     if (!q) return;
     const t = P.now(),
       state = m.progress[id],
       blocked = P.canStart(m, q, plan);
-    const detail = `<div class="step-tag c${q.di < 0 ? 'x' : q.di % 6}">${rowTitle({ name: q.dish }, q.di < 0 ? 5 : q.di)}<span>${clock(q.start)} – ${clock(q.end)}</span></div><p>${esc(q.info || 'Follow your recipe for this step.')}</p><div id="technique"></div>`;
+    const detail = `<div class="step-tag c${q.di < 0 ? 'x' : q.di % 6}">${rowTitle({ name: q.dish }, q.di < 0 ? 5 : q.di)}<span>${clock(q.start)} – ${clock(q.end)}</span></div><p>${esc(temp(q.info || 'Follow your recipe for this step.'))}</p><div id="technique"></div>`;
     if (!m.live) {
       const mx = id === 'heat' ? 120 : 720;
       form(
@@ -940,14 +1045,14 @@
     }
   }
   function openStep(id) {
-    const q = P.schedule(m).steps.find((x) => x.id === id);
+    const q = schedule(m).steps.find((x) => x.id === id);
     if (!q) return;
     stepModal(id);
     if (G.nameOf(q)) G.show($('#technique'), G.nameOf(q));
   }
   function beginDialog() {
     hideToast();
-    const s = P.schedule(m),
+    const s = schedule(m),
       t = Math.floor(P.now()),
       tooLate = t > s.start;
     modal(
@@ -961,18 +1066,21 @@
   }
   function cookAction(action, id, n) {
     const t = P.now(),
-      old = P.schedule(m, t);
+      old = schedule(m, t);
     const prev = clone(m);
     const ok =
-      action === 'run' ? P.start(m, id, t) : action === 'delay' ? P.extend(m, id, n, t) : P.finish(m, id, t);
+      action === 'run'
+        ? compute(P.start, m, id, t)
+        : action === 'delay'
+          ? P.extend(m, id, n, t)
+          : P.finish(m, id, t);
     if (!ok) {
       uiClose();
       render();
       return toast('Check the current step before continuing.');
     }
     undo = prev;
-    alerted.clear();
-    const after = P.schedule(m, t);
+    const after = schedule(m, t);
     if (!after.steps.some((q) => q.status === 'running')) stopListening?.();
     update(
       action === 'delay' || old.finish !== after.finish || after.complete
@@ -1013,53 +1121,92 @@
       } catch {}
     }
   }
-  function tick() {
-    if (!m.live) {
-      if (
-        page === 'planner' &&
-        !composing &&
-        lastMinute !== Math.floor(P.now()) &&
-        !dlg.open &&
-        lastMinute <= P.schedule(m).start &&
-        Math.floor(P.now()) > P.schedule(m).start
-      )
-        render();
+  // Update only changed parts of the planner. In particular keep the existing
+  // controls, their focus and the chart scroll position across minute changes.
+  function syncNodes(node, next) {
+    if (node.isEqualNode(next)) return;
+    if (node.nodeType !== next.nodeType || node.nodeName !== next.nodeName) {
+      node.replaceWith(next);
       return;
     }
-    const t = P.now();
-    if (Math.floor(t) !== lastMinute && page === 'planner') {
-      render();
+    if (node.nodeType === Node.TEXT_NODE) {
+      node.data = next.data;
       return;
+    }
+    if (node.nodeType === Node.ELEMENT_NODE) {
+      for (const attr of [...node.attributes])
+        if (!next.hasAttribute(attr.name)) node.removeAttribute(attr.name);
+      for (const attr of next.attributes)
+        if (node.getAttribute(attr.name) !== attr.value) node.setAttribute(attr.name, attr.value);
+    }
+    const children = [...next.childNodes];
+    children.forEach((child, i) => {
+      const old = node.childNodes[i];
+      if (!old) node.append(child);
+      else syncNodes(old, child);
+    });
+    while (node.childNodes.length > children.length) node.lastChild.remove();
+  }
+  function refreshPlanner(s) {
+    const focus = document.activeElement;
+    const match =
+      main.contains(focus) && focus.dataset.action
+        ? [focus.dataset.action, focus.dataset.id, focus.className]
+        : null;
+    const next = main.cloneNode(false);
+    next.innerHTML = planner(s);
+    for (const notice of [...main.querySelectorAll(':scope > .storage-warning')].reverse())
+      next.prepend(notice.cloneNode(true));
+    syncNodes(main, next);
+    observeLanes();
+    if (match) {
+      const target = [...main.querySelectorAll('button[data-action]')].find(
+        (e) => e.dataset.action === match[0] && e.dataset.id === match[1] && e.className === match[2],
+      );
+      if (target && target !== document.activeElement) target.focus({ preventScroll: true });
+    }
+  }
+  function tick() {
+    const t = P.now(),
+      minute = Math.floor(t);
+    const refresh = page === 'planner' && !composing && minute !== lastMinute;
+    if (!scheduleFailed && (m.live || refresh)) {
+      const s = schedule(m, t);
+      if (refresh) {
+        lastMinute = minute;
+        if (m.live || minute > s.start) refreshPlanner(s);
+      }
+      if (m.live) {
+        const { current, fresh } = Session.alerts(s, t, (q) => !P.canStart(m, q, s), alerted);
+        alerted = current;
+        for (const { type, step } of fresh) {
+          chime();
+          toast((type === 'check' ? 'Check now · ' : 'Start now · ') + step.label, 6500);
+        }
+        const marker = main.querySelector('.grid-lines b');
+        if (marker)
+          marker.style.left =
+            100 * Math.min(1, Math.max(0, (t - s.start) / Math.max(1, s.finish - s.start))) + '%';
+      }
     }
     document.querySelectorAll('[data-until]').forEach((el) => {
       const delta = Number(el.dataset.until) - t;
-      el.textContent = delta <= 0 ? 'Check now' : countdown(delta);
+      const label = delta <= 0 ? 'Check now' : countdown(delta);
+      if (el.textContent !== label) el.textContent = label;
       el.classList.toggle('overdue', delta <= 0);
     });
-    const s = P.schedule(m, t);
-    for (const q of s.steps) {
-      const alert =
-        q.status === 'running' && q.until <= t
-          ? 'check'
-          : q.status === 'waiting' && q.start <= t && !P.canStart(m, q, s)
-            ? 'start'
-            : '';
-      const token = alert + q.id;
-      if (alert && !alerted.has(token)) {
-        alerted.add(token);
-        chime();
-        toast((alert === 'check' ? 'Check now · ' : 'Start now · ') + q.label, 6500);
-      }
-    }
   }
-  setInterval(tick, 1000);
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) stopListening?.();
-    if (m.live && !document.hidden) {
-      wake();
-      render();
-    }
-  });
+  setInterval(guard(tick), 1000);
+  document.addEventListener(
+    'visibilitychange',
+    guard(() => {
+      if (document.hidden) stopListening?.();
+      else {
+        if (m.live) wake();
+        tick();
+      }
+    }),
+  );
 
   function ask(title, body, action, id, label) {
     modal(
@@ -1074,244 +1221,249 @@
     db.custom.unshift(x);
     update('Saved to recipes.');
   }
-  document.addEventListener('click', (ev) => {
-    const b = ev.target.closest('button[data-action]');
-    if (!b) return;
-    const a = b.dataset.action,
-      id = b.dataset.id,
-      i = Number(id),
-      d = m.dishes[i],
-      recipe = recipes().find((x) => x.id === id);
-    if (m.live) soundReady();
-    switch (a) {
-      case 'close':
-        uiClose();
-        break;
-      case 'resume':
-      case 'planner':
-      case 'recipes':
-      case 'saved':
-        navigate(a === 'resume' ? 'planner' : a);
-        break;
-      case 'chart':
-      case 'steps':
-        view = a;
-        render();
-        break;
-      case 'feedback':
-        Beta.show(modal, I);
-        break;
-      case 'install':
-        installApp();
-        break;
-      case 'voice':
-        voiceToggle();
-        break;
-      case 'listen':
-        listen();
-        break;
-      case 'return-plan':
-        composing = false;
-        navigate('planner');
-        break;
-      case 'new':
-        newMeal();
-        break;
-      case 'example':
-        stopListening?.();
-        $('#prompt').value = menus[i].name;
-        newInput();
-        $('#compose').scrollIntoView({ block: 'center' });
-        $('#compose [type=submit]').focus({ preventScroll: true });
-        break;
-      case 'time':
-        selectTime();
-        break;
-      case 'settings':
-        setupKitchen();
-        break;
-      case 'name':
-        form(
-          'Rename meal',
-          'rename',
-          `<label class="field">Meal name<input id="name" maxlength="60" required value="${esc(m.title)}" autofocus></label>`,
-          'Save name',
-        );
-        break;
-      case 'save':
-        form(
-          'Save meal',
-          'save',
-          `<label class="field">Meal name<input id="name" maxlength="60" required value="${esc(m.title)}" autofocus></label><p class="helper">This menu and its schedule will be saved in this browser.</p>`,
-          'Save meal',
-        );
-        break;
-      case 'load': {
-        if (m.live) return toast('End the cooking session before switching meals.');
-        const x = db.saved.find((r) => r.saveId === id);
-        form(
-          'Use ' + x.title,
-          'load',
-          `<input type="hidden" id="loadId" value="${id}">${timeFields(P.targetFor(P.timeVal(x.target)))}<p class="helper">This will replace the current draft with the saved menu.</p>`,
-          'Use meal',
-        );
-        break;
-      }
-      case 'delete-plan':
-        ask(
-          'Delete this saved meal?',
-          'The current plan and individual recipes will stay available.',
-          'confirm-delete',
-          id,
-          'Delete meal',
-        );
-        break;
-      case 'confirm-delete':
-        db.saved = db.saved.filter((s) => s.saveId !== id);
-        update('Saved meal deleted.');
-        break;
-      case 'add':
-        picker();
-        break;
-      case 'dish':
-        details(d, i);
-        break;
-      case 'options':
-        options(i);
-        break;
-      case 'edit':
-        editor('plan', d, i);
-        break;
-      case 'own':
-        editor('both');
-        break;
-      case 'store-dish':
-        storedRecipe(d);
-        break;
-      case 'remove':
-        if (m.dishes.length > 1 && !m.live) {
-          m.dishes.splice(i, 1);
-          update('Dish removed. The timeline is updated.');
-        }
-        break;
-      case 'include':
-        if (!m.live && recipe) {
-          addToMeal(recipe);
-          update(recipe.name + ' added to your meal.');
-          window.scrollTo(0, 0);
-        }
-        break;
-      case 'recipe':
-        details(recipe);
-        break;
-      case 'import-url':
-        importForm(id);
-        break;
-      case 'manual-import':
-        manualImport();
-        break;
-      case 'create-recipe':
-        editor('library');
-        break;
-      case 'edit-recipe':
-        editor('library', recipe);
-        break;
-      case 'delete-recipe':
-        ask(
-          'Delete recipe?',
-          'Your current menu and saved meals keep their existing steps.',
-          'remove-recipe',
-          id,
-          'Delete recipe',
-        );
-        break;
-      case 'remove-recipe':
-        db.custom = db.custom.filter((x) => x.id !== id);
-        update('Recipe deleted.');
-        break;
-      case 'add-row':
-        $('#step-inputs').insertAdjacentHTML('beforeend', editRow(defaultStep()));
-        $('#step-inputs').lastElementChild.querySelector('input').focus();
-        sumEdit();
-        break;
-      case 'del-row':
-        if (document.querySelectorAll('.edit-row').length > 1) {
-          b.closest('.edit-row').remove();
-          sumEdit();
-        } else error('A dish needs at least one step.');
-        break;
-      case 'step':
-        openStep(id);
-        break;
-      case 'guide':
-        showGuide(id);
-        break;
-      case 'plus-min':
-        $('#length').value = Math.min(Number($('#length').max), Number($('#length').value) + i);
-        break;
-      case 'begin':
-        beginDialog();
-        break;
-      case 'follow':
-      case 'now': {
-        soundReady();
-        P.begin(m, a === 'now');
-        Beta.track('start');
-        view = 'steps';
-        undo = null;
-        alerted.clear();
-        wake();
-        update();
-        window.scrollTo(0, 0);
-        break;
-      }
-      case 'end': {
-        if (P.schedule(m).complete) {
-          Beta.track('finish');
-          endCook();
+  document.addEventListener(
+    'click',
+    guard((ev) => {
+      const b = ev.target.closest('button[data-action]');
+      if (!b) return;
+      const a = b.dataset.action,
+        id = b.dataset.id,
+        i = Number(id),
+        d = m.dishes[i],
+        recipe = recipes().find((x) => x.id === id);
+      if (m.live) soundReady();
+      switch (a) {
+        case 'retry-plan':
+          render();
+          break;
+        case 'close':
+          uiClose();
+          break;
+        case 'resume':
+        case 'planner':
+        case 'recipes':
+        case 'saved':
+          navigate(a === 'resume' ? 'planner' : a);
+          break;
+        case 'chart':
+        case 'steps':
+          view = a;
+          render();
+          break;
+        case 'feedback':
+          Beta?.show(modal, I);
+          break;
+        case 'install':
+          installApp();
+          break;
+        case 'voice':
+          voiceToggle();
+          break;
+        case 'listen':
+          listen();
+          break;
+        case 'return-plan':
+          composing = false;
+          navigate('planner');
+          break;
+        case 'new':
+          newMeal();
+          break;
+        case 'example':
+          stopListening?.();
+          $('#prompt').value = menus[i].name;
+          newInput();
+          $('#compose').scrollIntoView({ block: 'center' });
+          $('#compose [type=submit]').focus({ preventScroll: true });
+          break;
+        case 'time':
+          selectTime();
+          break;
+        case 'settings':
+          setupKitchen();
+          break;
+        case 'name':
+          form(
+            'Rename meal',
+            'rename',
+            `<label class="field">Meal name<input id="name" maxlength="60" required value="${esc(m.title)}" autofocus></label>`,
+            'Save name',
+          );
+          break;
+        case 'save':
+          form(
+            'Save meal',
+            'save',
+            `<label class="field">Meal name<input id="name" maxlength="60" required value="${esc(m.title)}" autofocus></label><p class="helper">This menu and its schedule will be saved in this browser.</p>`,
+            'Save meal',
+          );
+          break;
+        case 'load': {
+          if (m.live) return toast('End the cooking session before switching meals.');
+          const x = db.saved.find((r) => r.saveId === id);
+          form(
+            'Use ' + x.title,
+            'load',
+            `<input type="hidden" id="loadId" value="${id}">${timeFields(P.targetFor(P.timeVal(x.target)))}<p class="helper">This will replace the current draft with the saved menu.</p>`,
+            'Use meal',
+          );
           break;
         }
-        ask(
-          'End cooking?',
-          'Timers will stop. The meal and its steps will stay in the planner.',
-          'stop',
-          '',
-          'End cooking',
-        );
-        break;
-      }
-      case 'stop':
-        endCook();
-        break;
-      case 'sound':
-        db.sound = !db.sound;
-        if (db.sound) {
+        case 'delete-plan':
+          ask(
+            'Delete this saved meal?',
+            'The current plan and individual recipes will stay available.',
+            'confirm-delete',
+            id,
+            'Delete meal',
+          );
+          break;
+        case 'confirm-delete':
+          db.saved = db.saved.filter((s) => s.saveId !== id);
+          update('Saved meal deleted.');
+          break;
+        case 'add':
+          picker();
+          break;
+        case 'dish':
+          details(d, i);
+          break;
+        case 'options':
+          options(i);
+          break;
+        case 'edit':
+          editor('plan', d, i);
+          break;
+        case 'own':
+          editor('both');
+          break;
+        case 'store-dish':
+          storedRecipe(d);
+          break;
+        case 'remove':
+          if (m.dishes.length > 1 && !m.live) {
+            m.dishes.splice(i, 1);
+            update('Dish removed. The timeline is updated.');
+          }
+          break;
+        case 'include':
+          if (!m.live && recipe) {
+            addToMeal(recipe);
+            update(recipe.name + ' added to your meal.');
+            window.scrollTo(0, 0);
+          }
+          break;
+        case 'recipe':
+          details(recipe);
+          break;
+        case 'import-url':
+          importForm(id);
+          break;
+        case 'manual-import':
+          manualImport();
+          break;
+        case 'create-recipe':
+          editor('library');
+          break;
+        case 'edit-recipe':
+          editor('library', recipe);
+          break;
+        case 'delete-recipe':
+          ask(
+            'Delete recipe?',
+            'Your current menu and saved meals keep their existing steps.',
+            'remove-recipe',
+            id,
+            'Delete recipe',
+          );
+          break;
+        case 'remove-recipe':
+          db.custom = db.custom.filter((x) => x.id !== id);
+          update('Recipe deleted.');
+          break;
+        case 'add-row':
+          $('#step-inputs').insertAdjacentHTML('beforeend', editRow(defaultStep()));
+          $('#step-inputs').lastElementChild.querySelector('input').focus();
+          sumEdit();
+          break;
+        case 'del-row':
+          if (document.querySelectorAll('.edit-row').length > 1) {
+            b.closest('.edit-row').remove();
+            sumEdit();
+          } else error('A dish needs at least one step.');
+          break;
+        case 'step':
+          openStep(id);
+          break;
+        case 'guide':
+          showGuide(id);
+          break;
+        case 'plus-min':
+          $('#length').value = Math.min(Number($('#length').max), Number($('#length').value) + i);
+          break;
+        case 'begin':
+          beginDialog();
+          break;
+        case 'follow':
+        case 'now': {
           soundReady();
-          chime();
-        }
-        update(db.sound ? 'Timer sounds on.' : 'Timer sounds muted.');
-        break;
-      case 'run':
-      case 'delay':
-      case 'finish':
-        cookAction(a, id, Number(b.dataset.min || 5));
-        break;
-      case 'undo':
-        if (undo) {
-          m = undo;
+          compute(P.begin, m, a === 'now');
+          Beta?.track('start');
+          view = 'steps';
           undo = null;
           alerted.clear();
-          update('Last change undone.');
+          wake();
+          update();
+          window.scrollTo(0, 0);
+          break;
         }
-        break;
-    }
-  });
+        case 'end': {
+          if (!scheduleFailed && schedule(m).complete) {
+            Beta?.track('finish');
+            endCook();
+            break;
+          }
+          ask(
+            'End cooking?',
+            'Timers will stop. The meal and its steps will stay in the planner.',
+            'stop',
+            '',
+            'End cooking',
+          );
+          break;
+        }
+        case 'stop':
+          endCook();
+          break;
+        case 'sound':
+          db.sound = !db.sound;
+          if (db.sound) {
+            soundReady();
+            chime();
+          }
+          update(db.sound ? 'Timer sounds on.' : 'Timer sounds muted.');
+          break;
+        case 'run':
+        case 'delay':
+        case 'finish':
+          cookAction(a, id, Number(b.dataset.min || 5));
+          break;
+        case 'undo':
+          if (undo) {
+            m = undo;
+            undo = null;
+            update('Last change undone.');
+          }
+          break;
+      }
+    }),
+  );
   function endCook() {
     stopListening?.();
     if (lock) lock.release().catch(() => {});
     lock = null;
     m = draftOf(m);
-    if (m.target < P.now()) m.target = P.targetFor(P.timeVal(m.target));
+    if (m.target < P.now()) m.target = P.targetFor(P.timeVal(m.target)) ?? P.targetFor('19:00');
     undo = null;
     view = 'chart';
     update('Timers stopped. Your menu is still here.');
@@ -1353,71 +1505,77 @@
       $('#library').innerHTML = libraryCards();
     }
   });
-  document.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const kind = e.target.dataset.form;
-    if (kind === 'feedback') return Beta.send(e.target, modal, I);
-    if (['describe', 'time', 'load'].includes(kind)) {
-      const target =
-        kind === 'describe'
-          ? P.at($('#serve-date').value, $('#serve-time').value)
-          : P.at($('#date').value, $('#time').value);
-      if (target == null) return error('Enter a valid local date and time.');
-      if (target < Math.floor(P.now()))
-        return error('That serving time has passed. Choose a later time or another date.');
-      if (kind === 'describe') {
-        stopListening?.();
-        hideToast();
-        const parsed = P.interpret($('#prompt').value, recipes());
-        if (parsed.error) return error(parsed.error);
-        draft = { ...parsed, target };
-        if (draft.entries.some((x) => !x.recipe && x.label.length > 64))
-          return error('Keep dish names under 65 characters. Separate dishes with commas.');
-        if (draft.entries.some((x) => !x.recipe)) return dishUnknown();
-        return buildDraft();
-      }
-      if (kind === 'load') {
-        const x = draftOf(db.saved.find((s) => s.saveId === $('#loadId').value));
-        x.target = target;
-        return setMeal(x, 'Meal loaded.');
-      }
-      const old = P.schedule(m);
-      m.target = target;
-      undo = null;
-      update(whenChanged(old, P.schedule(m)));
-      return;
-    }
-    if (kind === 'unknown') return buildDraft();
-    if (kind === 'import') return importURL(e.target);
-    if (kind === 'edit') return writeRecipe();
-    if (kind === 'save' || kind === 'rename') {
-      const name = $('#name').value.trim();
-      if (!name) return error('Give this meal a name.');
-      m.title = name;
-      if (kind === 'save') {
-        const x = draftOf(m);
-        const existing = db.saved.find((s) => signature(s) === signature(x));
-        if (!existing) {
-          x.saveId = P.uid();
-          db.saved.unshift(x);
+  document.addEventListener(
+    'submit',
+    guard((e) => {
+      e.preventDefault();
+      const kind = e.target.dataset.form;
+      if (kind === 'feedback') return Beta?.send(e.target, modal, I);
+      if (['describe', 'time', 'load'].includes(kind)) {
+        const target =
+          kind === 'describe'
+            ? P.at($('#serve-date').value, $('#serve-time').value)
+            : P.at($('#date').value, $('#time').value);
+        if (target == null) return error('Enter a valid local date and time.');
+        if (target < Math.floor(P.now()))
+          return error('That serving time has passed. Choose a later time or another date.');
+        if (kind === 'describe') {
+          stopListening?.();
+          hideToast();
+          const parsed = P.interpret($('#prompt').value, recipes());
+          if (parsed.error) return error(parsed.error);
+          draft = { ...parsed, target };
+          if (draft.entries.some((x) => !x.recipe && x.label.length > 64))
+            return error('Keep dish names under 65 characters. Separate dishes with commas.');
+          if (draft.entries.some((x) => !x.recipe)) return dishUnknown();
+          return buildDraft();
         }
-        return update('Meal saved on this device.');
+        if (kind === 'load') {
+          const x = draftOf(db.saved.find((s) => s.saveId === $('#loadId').value));
+          x.target = target;
+          return setMeal(x, 'Meal loaded.');
+        }
+        const old = schedule(m);
+        m.target = target;
+        undo = null;
+        update(whenChanged(old, schedule(m)));
+        return;
       }
-      return update();
-    }
-    const old = P.schedule(m);
-    if (kind === 'kitchen') {
-      m.settings = { oven: Number($('#oven').value), stove: Number($('#stove').value) };
-      m.heatMinutes = Number($('#warm').value);
-    } else if (kind === 'length') {
-      const id = $('#stepid').value,
-        mins = Number($('#length').value);
-      if (id === 'heat') m.heatMinutes = mins;
-      else m.dishes.flatMap((d) => d.steps).find((s) => s.id === id).mins = mins;
-    }
-    update(whenChanged(old, P.schedule(m)));
-  });
-  persist();
-  render();
+      if (kind === 'unknown') return buildDraft();
+      if (kind === 'import') return importURL(e.target);
+      if (kind === 'edit') return writeRecipe();
+      if (kind === 'save' || kind === 'rename') {
+        const name = $('#name').value.trim();
+        if (!name) return error('Give this meal a name.');
+        m.title = name;
+        if (kind === 'save') {
+          const x = draftOf(m);
+          const existing = db.saved.find((s) => signature(s) === signature(x));
+          if (existing) existing.target = x.target;
+          else {
+            x.saveId = P.uid();
+            db.saved.unshift(x);
+          }
+          return update('Meal saved on this device.');
+        }
+        return update();
+      }
+      const old = schedule(m);
+      if (kind === 'kitchen') {
+        m.settings = { oven: Number($('#oven').value), stove: Number($('#stove').value) };
+        m.heatMinutes = Number($('#warm').value);
+        db.unit = $('#unit').value;
+        G.setTemperature(db.unit);
+      } else if (kind === 'length') {
+        const id = $('#stepid').value,
+          mins = Number($('#length').value);
+        if (id === 'heat') m.heatMinutes = mins;
+        else m.dishes.flatMap((d) => d.steps).find((s) => s.id === id).mins = mins;
+      }
+      update(whenChanged(old, schedule(m)));
+    }),
+  );
+  if (raw == null && permanent) persist();
+  guard(render)();
   if (m.live) wake();
 })();
