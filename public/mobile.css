@@ -1,0 +1,606 @@
+/* Meal entry and home-screen app */
+#connection {
+  font-size: 0.875rem;
+  background: #fff2db;
+  color: #723c18;
+  text-align: center;
+  padding: 8px 12px;
+}
+#top {
+  padding-top: env(safe-area-inset-top);
+}
+.head > .btn {
+  min-height: 44px;
+}
+main:has(.composer) {
+  padding-top: clamp(28px, 4vw, 62px);
+}
+.composer {
+  display: grid;
+  grid-template-columns: minmax(0, 0.96fr) minmax(0, 1.04fr);
+  gap: clamp(40px, 6.6vw, 104px);
+  align-items: center;
+}
+.supper {
+  position: relative;
+  grid-area: 1/2;
+  align-self: stretch;
+  border-radius: 26px;
+  overflow: hidden;
+  background: #e6e2d4;
+}
+.supper img {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  inset: 0;
+}
+.composer-copy {
+  padding: 20px 0;
+}
+.composer h1 {
+  font-size: clamp(2.65rem, 4.2vw, 3.8rem);
+  letter-spacing: -0.056em;
+  color: #173c2c;
+  line-height: 1.04;
+}
+.composer-copy > p {
+  margin-top: 15px;
+  max-width: 45ch;
+  line-height: 1.55;
+  font-size: 1.065rem;
+  color: #59645b;
+  text-wrap: pretty;
+}
+.return-plan {
+  margin-bottom: 20px;
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+#compose {
+  margin-top: 21px;
+}
+#compose .input-head,
+.ideas > div:first-child,
+.cue {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.input-head {
+  min-height: 44px;
+}
+.input-head label,
+#compose .field {
+  font-weight: 640;
+  font-size: 0.95rem;
+  color: #28392e;
+}
+.input-head .textbtn,
+.ideas .textbtn {
+  font-size: 0.9rem;
+  min-height: 44px;
+  gap: 6px;
+  color: var(--green);
+}
+.input-head .textbtn .icon {
+  width: 16px;
+}
+#compose input,
+#compose textarea {
+  background: white;
+  border-color: #cdd4ca;
+  box-shadow: 0 2px 3px #1a2e2204;
+  border-radius: 13px;
+  font-size: 1.04rem;
+  line-height: 1.45;
+}
+#compose textarea {
+  min-height: 86px;
+  padding: 17px 18px;
+  font-size: 1.125rem;
+  resize: vertical;
+}
+#compose .dish-entry:has(.dictate) textarea {
+  padding-right: 65px;
+}
+.dish-entry {
+  position: relative;
+  margin-bottom: 19px;
+}
+.dictate {
+  position: absolute;
+  right: 13px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: #eff3ea;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  color: var(--green);
+}
+.dictate:hover {
+  background: #e2ebdf;
+}
+.dictate .icon {
+  width: 21px;
+  height: 21px;
+}
+.btn.recording,
+.dictate.recording {
+  background: var(--orange);
+  color: white;
+  border-color: transparent;
+}
+#compose .field-pair {
+  gap: 16px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+#compose input {
+  height: 52px;
+  padding-inline: 14px;
+  cursor: pointer;
+}
+#compose input:focus,
+#compose textarea:focus {
+  border-color: var(--green);
+  box-shadow: 0 0 0 3px #204e3d12;
+}
+#compose .field {
+  margin-bottom: 22px;
+}
+#compose .mainbtn {
+  width: 100%;
+  min-height: 56px;
+  font-size: 1.075rem;
+  gap: 13px;
+  border-radius: 13px;
+}
+#compose .mainbtn .icon {
+  transition: transform 0.2s;
+}
+#compose .mainbtn:hover .icon {
+  transform: translateX(4px);
+}
+.ideas {
+  margin-top: clamp(32px, 3.75vw, 57px);
+}
+.ideas h2 {
+  color: #203b2e;
+  font-size: clamp(1.6rem, 2.1vw, 2rem);
+}
+.menus {
+  margin-top: 15px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px;
+}
+.meal-option {
+  display: flex;
+  align-items: center;
+  gap: 17px;
+  border-radius: 17px;
+  overflow: hidden;
+  background: white;
+  border: 1px solid var(--line);
+  text-align: left;
+  padding-right: 14px;
+  color: #21392a;
+}
+.meal-option:hover {
+  border-color: #b9c9b9;
+  box-shadow: 0 5px 16px #344c3510;
+}
+.meal-option .photo {
+  width: 32%;
+  min-height: 109px;
+  align-self: stretch;
+  aspect-ratio: auto;
+  flex: none;
+}
+.meal-option span {
+  min-width: 0;
+  display: block;
+  padding-block: 12px;
+}
+.meal-option b {
+  display: block;
+  font-size: 1.08rem;
+  line-height: 1.28;
+  letter-spacing: -0.025em;
+  text-wrap: pretty;
+}
+.meal-option small {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 0.86rem;
+  color: #5a685f;
+  margin-top: 8px;
+  font-weight: 510;
+}
+.meal-option small i {
+  display: inline-block;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: #a2a89f;
+  margin-inline: 2px;
+}
+.installation p {
+  margin: 5px 0 20px;
+}
+.cue h3 {
+  margin: 0;
+}
+.cue .watch-btn {
+  min-height: 40px;
+  margin: 0;
+  flex-shrink: 0;
+}
+.live-line [data-until] {
+  font-size: 1.63rem;
+  letter-spacing: -0.035em;
+  font-weight: 680;
+  line-height: 1.15;
+}
+.live-card .actions {
+  margin-top: 6px;
+}
+.live-card .actions .btn {
+  min-height: 48px;
+  flex: 1;
+}
+.live-card .actions .iconbtn,
+.actions .iconbtn.bordered {
+  height: 46px;
+  width: 46px;
+}
+@media (max-width: 1110px) {
+  .composer {
+    gap: 4.5vw;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 0.92fr);
+  }
+  .menus {
+    gap: 13px;
+  }
+  .meal-option {
+    gap: 12px;
+    padding-right: 8px;
+  }
+  .meal-option b {
+    font-size: 1rem;
+  }
+  .meal-option small {
+    gap: 4px;
+    font-size: 0.8rem;
+  }
+}
+@media (max-width: 920px) {
+  .composer {
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  }
+  .composer-copy {
+    padding: 3px 0;
+  }
+  .composer h1 {
+    font-size: clamp(2rem, 4.5vw, 2.6rem);
+  }
+  .composer-copy > p {
+    font-size: 1rem;
+  }
+  .meal-option {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+    padding: 0;
+  }
+  .meal-option .photo {
+    width: 100%;
+    min-height: 125px;
+  }
+  .meal-option span {
+    padding: 12px 14px;
+  }
+}
+@media (max-width: 760px) {
+  main:has(.composer) {
+    padding-top: 16px;
+  }
+  .head > .btn {
+    padding-inline: 13px;
+    font-size: 0.89rem;
+    min-height: 42px;
+  }
+  .composer {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 21px;
+  }
+  .composer-copy {
+    padding: 0;
+  }
+  .supper {
+    height: clamp(126px, 41vw, 226px);
+    border-radius: 18px;
+  }
+  .supper img {
+    object-position: 50% 49%;
+  }
+  .composer h1 {
+    font-size: clamp(1.95rem, 8.85vw, 2.85rem);
+  }
+  .composer-copy > p {
+    margin-top: 9px;
+    font-size: 0.96rem;
+    line-height: 1.42;
+    max-width: 58ch;
+  }
+  #compose {
+    margin-top: 10px;
+  }
+  .input-head label,
+  #compose .field {
+    font-size: 0.9rem;
+  }
+  .input-head .textbtn,
+  .ideas .textbtn {
+    font-size: 0.875rem;
+  }
+  #compose textarea {
+    min-height: 76px;
+    padding: 13px 15px;
+    font-size: 1.05rem;
+  }
+  #compose .dish-entry:has(.dictate) textarea {
+    padding-right: 60px;
+  }
+  .dictate {
+    right: 10px;
+  }
+  .dish-entry {
+    margin-bottom: 15px;
+  }
+  #compose .field-pair {
+    gap: 12px;
+  }
+  #compose input {
+    height: 48px;
+    padding: 9px 10px;
+    font-size: 16px;
+  }
+  #compose .field {
+    margin-bottom: 17px;
+    gap: 6px;
+  }
+  #compose .mainbtn {
+    min-height: 53px;
+    font-size: 1.03rem;
+  }
+  .ideas {
+    margin-top: 26px;
+  }
+  .ideas h2 {
+    font-size: 1.5rem;
+  }
+  .menus {
+    margin-top: 9px;
+    gap: 11px;
+  }
+  .return-plan {
+    margin: 0 0 12px;
+  }
+  .plan-head .serve-at,
+  .cooking-head .serve-at {
+    min-height: 40px;
+  }
+  .meal-head .summary {
+    margin-top: 3px;
+    column-gap: 9px;
+    row-gap: 0;
+  }
+  .meal-head > .actions {
+    margin-top: 8px;
+  }
+  .plan-head .actions .btn,
+  .cooking-head .actions .btn {
+    min-height: 46px;
+  }
+  .cards {
+    gap: 8px;
+  }
+  .dish-open {
+    min-height: 70px;
+  }
+  .dish-card .photo {
+    width: 24%;
+  }
+  .dish-card .more {
+    right: 0;
+    width: 44px;
+    height: 44px;
+  }
+  .caption {
+    padding: 10px 38px 10px 9px;
+    gap: 4px;
+  }
+  main:has(.cooking-head) {
+    padding-top: 16px;
+  }
+  .cooking-head {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 1px 9px;
+    margin-bottom: 5px;
+  }
+  .cooking-head .lead {
+    display: contents;
+  }
+  .cooking-head .title-line h1 {
+    font-size: clamp(1.33rem, 6.45vw, 1.8rem);
+  }
+  .cooking-head .summary {
+    grid-area: 2/1/3/-1;
+  }
+  .cooking-head .actions {
+    grid-area: 1/2;
+    justify-content: end;
+    margin-top: 0;
+    gap: 6px;
+  }
+  .cooking-head .actions .btn {
+    flex: none;
+    padding: 0 10px;
+    gap: 6px;
+  }
+  .cooking-head .actions .bordered,
+  .cooking-head .actions .btn {
+    min-height: 44px;
+  }
+  .cooking-head .actions .bordered {
+    width: 44px;
+  }
+  .cooking-head.on-time .summary > .stat:nth-of-type(2),
+  .cooking-head.on-time .summary > .sep:nth-of-type(3) {
+    display: none;
+  }
+  .cooking-head.on-time .summary > .stat:last-child {
+    display: inline-flex;
+  }
+  .cooking-head.on-time .summary > .sep:nth-of-type(1) {
+    display: block;
+  }
+  #connection {
+    padding: 7px 10px;
+    font-size: 0.81rem;
+  }
+  .active-title {
+    margin: 12px 0 8px;
+    min-height: 36px;
+  }
+  .active-title .textbtn {
+    min-height: 44px;
+  }
+  .live-card {
+    padding: 13px 14px;
+    gap: 6px;
+  }
+  .live-line {
+    gap: 8px;
+  }
+  .live-card p {
+    font-size: 0.92rem;
+    line-height: 1.4;
+  }
+  .cue h3 {
+    font-size: 1.1rem;
+  }
+  .cue .watch-btn {
+    font-size: 0.83rem;
+  }
+  .live-card .actions {
+    gap: 7px;
+  }
+  .live-card .actions .btn {
+    padding: 0 9px;
+  }
+  .live-card .actions .iconbtn {
+    width: 44px;
+  }
+  .live-grid {
+    gap: 10px;
+  }
+  .notice {
+    font-size: 0.86rem;
+  }
+  input,
+  textarea,
+  select {
+    font-size: max(16px, 1rem);
+  }
+}
+@media (max-width: 620px) {
+  .menus {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .meal-option {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 15px;
+    padding-right: 12px;
+    border-radius: 15px;
+  }
+  .meal-option .photo {
+    min-height: 82px;
+    width: 29%;
+  }
+  .meal-option span {
+    padding: 10px 0;
+  }
+  .meal-option small {
+    margin-top: 6px;
+    font-size: 0.86rem;
+    gap: 6px;
+  }
+}
+@media (max-width: 374px) {
+  .head > .btn {
+    padding-inline: 9px;
+    gap: 5px;
+    font-size: 0.83rem;
+  }
+  #compose input {
+    padding: 8px 5px;
+  }
+  #compose .field-pair {
+    gap: 8px;
+  }
+  .meal-head .summary {
+    column-gap: 5px;
+  }
+  .composer h1 {
+    font-size: 1.84rem;
+  }
+  .live-line [data-until] {
+    font-size: 1.4rem;
+  }
+  .meal-option {
+    gap: 10px;
+  }
+}
+@media (max-height: 730px) and (max-width: 760px) {
+  .supper {
+    height: clamp(68px, calc(100svh - 560px), 120px);
+  }
+  .composer {
+    gap: 15px;
+  }
+  .composer-copy > p {
+    margin-top: 6px;
+  }
+  #compose {
+    margin-top: 4px;
+  }
+  .ideas {
+    margin-top: 17px;
+  }
+}
+@media (max-height: 610px) and (max-width: 760px) {
+  .supper {
+    display: none;
+  }
+  .composer-copy > p {
+    font-size: 0.9rem;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #compose .mainbtn .icon {
+    transition: none;
+  }
+}
