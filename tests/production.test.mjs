@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync, statSync } from 'node:fs';
@@ -11,9 +11,11 @@ import worker from '../worker/index.mjs';
 const domain = 'meals.example';
 const origin = 'https://' + domain;
 const secret = () => randomBytes(32).toString('base64url');
-function settings(t) {
-  const mount = mkdtempSync(join(tmpdir(), 'servetime-production-'));
-  t.after(() => rmSync(mount, { recursive: true, force: true }));
+// Individual tests must close SQLite before Windows can remove the directory.
+const root = mkdtempSync(join(tmpdir(), 'servetime-production-'));
+after(() => rmSync(root, { recursive: true, force: true }));
+function settings() {
+  const mount = mkdtempSync(join(root, 'db-'));
   return {
     RAILWAY_PUBLIC_DOMAIN: domain,
     PORT: '8080',
@@ -43,8 +45,8 @@ const app = {
   },
 };
 
-test('production requires a hostname, port and existing absolute storage directory', (t) => {
-  const env = settings(t);
+test('production requires a hostname, port and existing absolute storage directory', () => {
+  const env = settings();
   for (const patch of [
     { RAILWAY_PUBLIC_DOMAIN: undefined },
     { SERVETIME_DOMAIN: origin },
@@ -61,7 +63,7 @@ test('production requires a hostname, port and existing absolute storage directo
 });
 
 test('only the exact health endpoint bypasses the configured hostname', async (t) => {
-  const env = { ...settings(t), SERVETIME_DOMAIN: 'cook.example' };
+  const env = { ...settings(), SERVETIME_DOMAIN: 'cook.example' };
   const server = productionServer(env, app);
   t.after(server.close);
   assert.equal(server.port, 8080);
@@ -79,7 +81,7 @@ test('only the exact health endpoint bypasses the configured hostname', async (t
 });
 
 test('owner pages, assets and report require Basic auth and cannot be cached', async (t) => {
-  const env = settings(t);
+  const env = settings();
   const server = productionServer(env, app);
   t.after(server.close);
   const { handle } = server;
@@ -110,8 +112,8 @@ test('owner pages, assets and report require Basic auth and cannot be cached', a
   }
 });
 
-test('missing or invalid owner password disables reports while cooking remains public', async (t) => {
-  const env = settings(t);
+test('missing or invalid owner password disables reports while cooking remains public', async () => {
+  const env = settings();
   for (const value of [undefined, secret().slice(0, 31), secret() + '\n']) {
     const server = productionServer({ ...env, SERVETIME_ADMIN_PASSWORD: value }, app);
     try {
@@ -128,7 +130,7 @@ test('missing or invalid owner password disables reports while cooking remains p
 });
 
 test('public feedback and activity persist across restarts without owner access', async (t) => {
-  const env = settings(t);
+  const env = settings();
   const server = productionServer({ ...env, SERVETIME_ADMIN_PASSWORD: undefined }, app);
   const note = { id: randomUUID(), category: 'idea', message: 'Recipe timers', rating: 5 };
   const event = { id: randomUUID(), day: Math.floor(Date.now() / 86400000), event: 'visit', prior: 0 };
@@ -150,7 +152,7 @@ test('public feedback and activity persist across restarts without owner access'
 });
 
 test('recipe import preserves same-origin checks without forwarding credentials or proxy identity', async (t) => {
-  const env = settings(t);
+  const env = settings();
   const getPage = () =>
     Response.json({
       '@type': 'Recipe',

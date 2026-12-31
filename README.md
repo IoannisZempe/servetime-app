@@ -4,7 +4,7 @@ Plan several dishes around a single serving time. Set the time, choose dishes, a
 
 ## Use or install ServeTime
 
-[Open ServeTime in your browser](https://servetime-kitchen.zempe.chatgpt.site/). No account is needed. The hosted beta accepts optional feedback and records usage estimates. See **Feedback → Usage & privacy** to opt out.
+[Open ServeTime in your browser](https://servetime-production.up.railway.app/). No account is needed. The hosted beta accepts optional feedback and records usage estimates. See **Feedback → Usage & privacy** to opt out.
 
 - On [iPhone or iPad](https://support.apple.com/guide/iphone/iphea86e5236/ios), open the link in Safari, tap Share, choose Add to Home Screen, enable Open as Web App if shown, then tap Add.
 - On [Android](https://support.google.com/chrome/answer/9658361?co=GENIE.Platform%3DAndroid), open the link in Chrome, tap Install app on the dinner screen or use the install option in the browser menu.
