@@ -54,7 +54,18 @@ The personal server keeps recipes and timers in each browser and supports recipe
 
 On other Node hosts, use the same command with `SERVETIME_DOMAIN` and `PORT` behind an HTTPS proxy that preserves Host and Origin. Keep the service on a dedicated origin, restrict direct access to the application port and apply rate limits at the edge. Imports share a per-process limit of 12 attempts per minute. Do not expose the local preview server.
 
-## Advanced hosting with a database and owner access
+## Enable feedback and usage estimates on your own Railway service
+
+Use the same GitHub and domain setup as above. Make these changes before enabling the full server.
+
+1. Mount a persistent [Railway volume](https://docs.railway.com/volumes) at `/data`. The server uses the absolute path from `RAILWAY_VOLUME_MOUNT_PATH` for its SQLite database. Run one instance and back up the volume.
+2. Generate a unique random password of at least 32 characters with a password manager. Set it in the service’s private variables as `SERVETIME_ADMIN_PASSWORD`. Keep it out of the repository, build scripts and logs. Only run trusted code from a branch you control with access to the production variables.
+3. Set the start command to `npm run start:production` and health check path to `/healthz`. Redeploy and open the HTTPS address. Do not expose the unencrypted origin port.
+4. Sign in at `/insights` with username `owner` and your password. HTTP Basic authentication requires HTTPS. The browser may remember credentials, so use a separate private browser window on a shared device and close it afterwards. A missing or invalid password disables access to reports.
+
+The full server accepts optional feedback and records usage estimates for your installation. Browser recipes and timers remain on the device. Changing domains starts a separate set of browser data. Share a consistent HTTPS address with users.
+
+## Advanced Worker hosting with a database and owner access
 
 Serve the generated ES module `dist/server/index.js` at the root of a dedicated HTTPS origin using a Worker-compatible runtime. ServeTime handles both the web UI and API routes. Deploy the bundle only. Keep the local database, source and configuration outside the web root.
 

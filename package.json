@@ -1,6 +1,6 @@
 {
   "name": "servetime-app",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "license": "MIT",
   "private": true,
   "description": "Coordinate kitchen timers for a meal with a shared serving time.",
@@ -10,6 +10,7 @@
   "scripts": {
     "start": "node scripts/dev.mjs",
     "serve": "node scripts/dev.mjs --personal",
+    "start:production": "node scripts/dev.mjs --production",
     "dev": "node scripts/dev.mjs",
     "build": "node scripts/build.mjs",
     "test": "node --test"
